@@ -24,6 +24,8 @@ def main():
     
     if not os.path.exists(backup_path):
         import shutil
+import utils.transport
+import utils.session
         shutil.copy2(img_path, backup_path)
         
     try:
