@@ -169,7 +169,6 @@ export default function InspectionCategoryPage() {
     const [tempUnitNames, setTempUnitNames] = useState<Record<string, string>>({});
 
     // Inline unit name editing inside the unit selection popup
-    const [popupUnitCustomNames, setPopupUnitCustomNames] = useState<Record<string, string>>({});
     const [editingUnitIdx, setEditingUnitIdx] = useState<number | null>(null);
     const [editingUnitValue, setEditingUnitValue] = useState('');
 
@@ -1477,6 +1476,15 @@ export default function InspectionCategoryPage() {
         toast.success('Unit names updated successfully!', { position: 'top-right' });
     };
 
+    // The pencil in the unit picker: the same name, kept the same way, so the
+    // picker, the findings and the report agree after a reload.
+    const renameUnit = (unit: string, value: string) => {
+        const next = { ...unitNames, [unit]: value.trim() || unit };
+        setUnitNames(next);
+        persistBuildingDetail({ unitNames: next });
+        setEditingUnitIdx(null);
+    };
+
     // Open building edit modal
     const openBuildingEditModal = () => {
         setTempBuildingName(buildingName);
@@ -1896,7 +1904,7 @@ export default function InspectionCategoryPage() {
                         <div className="p-5 overflow-y-auto max-h-[55vh] space-y-2">
                             {rawUnitIds.length > 0 ? (
                                 rawUnitIds.map((unitName, idx) => {
-                                    const displayName = popupUnitCustomNames[unitName] || unitName;
+                                    const displayName = unitNames[unitName] || unitName;
                                     const isEditing = editingUnitIdx === idx;
                                     return (
                                         <div
@@ -1920,8 +1928,7 @@ export default function InspectionCategoryPage() {
                                                                 onChange={(e) => setEditingUnitValue(e.target.value)}
                                                                 onKeyDown={(e) => {
                                                                     if (e.key === 'Enter') {
-                                                                        setPopupUnitCustomNames(prev => ({ ...prev, [unitName]: editingUnitValue.trim() || unitName }));
-                                                                        setEditingUnitIdx(null);
+                                                                        renameUnit(unitName, editingUnitValue);
                                                                     }
                                                                     if (e.key === 'Escape') setEditingUnitIdx(null);
                                                                 }}
@@ -1930,8 +1937,7 @@ export default function InspectionCategoryPage() {
                                                             />
                                                             <button
                                                                 onClick={() => {
-                                                                    setPopupUnitCustomNames(prev => ({ ...prev, [unitName]: editingUnitValue.trim() || unitName }));
-                                                                    setEditingUnitIdx(null);
+                                                                    renameUnit(unitName, editingUnitValue);
                                                                 }}
                                                                 className="p-1 rounded-full bg-[#006795] text-white hover:bg-[#0a5670]"
                                                             >
