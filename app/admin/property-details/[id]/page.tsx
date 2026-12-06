@@ -11,6 +11,7 @@ import { toast } from "react-toastify"
 import { ChevronLeft, CheckCircle2, Clock, X, ChevronRight, Pencil, Check, RefreshCw } from "lucide-react"
 import { generateRandomUnitSample, getUnitsToInspect, getSamplingExplanation } from "@/lib/unitSamplingService"
 import { EXPORT_IN_PROGRESS_ENABLED } from "@/lib/featureFlags"
+import { propertyProgress } from "@/lib/inspectionProgress"
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5005'
 
@@ -96,6 +97,8 @@ export default function PropertyDetailsPage() {
     const [unitPopupOpen, setUnitPopupOpen] = useState(false)
     const [selectedBuilding, setSelectedBuilding] = useState<{ buildingId: string; totalUnits: number; unitsForInspection: number } | null>(null)
     const [completedUnitsMap, setCompletedUnitsMap] = useState<Record<string, string[]>>({})
+    // The records every pass saves, for the one progress rule.
+    const [progressRecords, setProgressRecords] = useState<any[]>([])
 
     // Editable inspection units per building
     const [editableInspectionUnits, setEditableInspectionUnits] = useState<Record<string, number>>({})
@@ -360,31 +363,12 @@ export default function PropertyDetailsPage() {
         persistBuildingDetails(Object.fromEntries(buildings.map((b) => [b.buildingId, { totalUnits: b.totalUnits, unitsForInspection: b.unitsForInspection }])))
     }, [buildings, property, searchParams])
 
-    const overallProgress = useMemo(() => {
-        if (!buildings.length) return 0
-        
-        let totalPossible = 0
-        let totalCompleted = 0
-        
-        buildings.forEach(b => {
-            // Each building has:
-            // 1) Inside category
-            // 2) Outside category
-            // 3) N units
-            const possible = 2 + b.unitsForInspection
-            totalPossible += possible
-            
-            const completed = completedUnitsMap[b.buildingId] || []
-            const hasOutside = completed.includes('Outside')
-            const hasInside = completed.includes('Inside')
-            const unitsDone = completed.filter(u => u !== 'Outside' && u !== 'Inside').length
-            
-            totalCompleted += (hasOutside ? 1 : 0) + (hasInside ? 1 : 0) + Math.min(unitsDone, b.unitsForInspection)
-        })
-        
-        if (totalPossible === 0) return 0
-        return Math.round((totalCompleted / totalPossible) * 100)
-    }, [buildings, completedUnitsMap])
+    // By the one rule (lib/inspectionProgress.ts): what the dashboard, My
+    // Inspections and Inspection Status show for this property. A pass counts
+    // for the share of its items answered, the units count beside the Outside
+    // and Inside passes, and the passes done in full are the tasks done.
+    const progress = useMemo(() => propertyProgress(property, progressRecords), [property, progressRecords])
+    const overallProgress = progress.percent
 
     // Handler: when user edits a building's unit-for-inspection value
     const handleInspectionUnitChange = (buildingId: string, newValue: number) => {
@@ -456,6 +440,12 @@ export default function PropertyDetailsPage() {
         if (!property || buildings.length === 0) return
         const propId = property._id || id
         const map: Record<string, string[]> = {}
+        try {
+            const progressRes = await inspectionsAPI.getProgress({ property_id: String(propId) })
+            setProgressRecords(progressRes?.progress || [])
+        } catch (error) {
+            console.error('Error fetching progress records:', error)
+        }
         
         try {
             // Fetch status for each building from backend
@@ -1031,13 +1021,13 @@ export default function PropertyDetailsPage() {
                             <div className="flex gap-4 md:border-l md:pl-8 border-gray-100">
                                 <div className="text-center px-4">
                                     <p className="text-2xl font-black text-gray-900">
-                                        {Object.values(completedUnitsMap).flat().length}
+                                        {progress.done}
                                     </p>
                                     <p className="text-sm font-black text-gray-600 uppercase tracking-widest">Tasks Done</p>
                                 </div>
                                 <div className="text-center px-4">
                                     <p className="text-2xl font-black text-gray-900">
-                                        {buildings.reduce((sum, b) => sum + (2 + b.unitsForInspection), 0)}
+                                        {progress.total}
                                     </p>
                                     <p className="text-sm font-black text-gray-600 uppercase tracking-widest">Total Tasks</p>
                                 </div>

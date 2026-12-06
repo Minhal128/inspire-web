@@ -1,6 +1,7 @@
 /**
  * How far a property's inspection has got, for the property list, My
- * Inspections and Inspection Status: one rule, so the three agree.
+ * Inspections, Inspection Status and the property page's own ribbon: one
+ * rule, so they all agree.
  *
  * A property's work is one Outside and one Inside pass per building, plus
  * one pass per unit it is to inspect. Each pass counts for as much of it as
@@ -65,8 +66,14 @@ function passOf(record: Loose): { key: string; section: Section } | null {
   return null;
 }
 
-/** Percentage of the property's inspection that is done, 0 to 100. */
-export function propertyProgressPercent(property: Loose | null | undefined, progressRecords: Loose[] | null | undefined): number {
+/**
+ * What a property's inspection has got to: the passes done in full, the
+ * passes there are, and the percentage of the work answered.
+ */
+export function propertyProgress(
+  property: Loose | null | undefined,
+  progressRecords: Loose[] | null | undefined,
+): { done: number; total: number; percent: number } {
   const propId = String(property?._id || property?.id || '');
   const own = (progressRecords || []).filter(
     (record) => String(record?.propertyId?._id ?? record?.propertyId ?? '') === propId,
@@ -80,9 +87,18 @@ export function propertyProgressPercent(property: Loose | null | undefined, prog
     passes.set(pass.key, Math.max(passes.get(pass.key) || 0, recordCompletion(record, pass.section)));
   }
 
-  const totalTasks = (Math.floor(Number(property?.buildings)) || 0) * 2 + allocatedUnits(property);
-  if (totalTasks <= 0) return 0;
+  const total = (Math.floor(Number(property?.buildings)) || 0) * 2 + allocatedUnits(property);
+  let answered = 0;
   let done = 0;
-  passes.forEach((completion) => { done += completion; });
-  return Math.min(100, Math.round((done / totalTasks) * 100));
+  passes.forEach((completion) => {
+    answered += completion;
+    if (completion >= 1) done += 1;
+  });
+  const percent = total <= 0 ? 0 : Math.min(100, Math.round((answered / total) * 100));
+  return { done: Math.min(done, total), total, percent };
+}
+
+/** Percentage of the property's inspection that is done, 0 to 100. */
+export function propertyProgressPercent(property: Loose | null | undefined, progressRecords: Loose[] | null | undefined): number {
+  return propertyProgress(property, progressRecords).percent;
 }
