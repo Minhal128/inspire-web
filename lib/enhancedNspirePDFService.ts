@@ -697,10 +697,11 @@ function generateBuildingSection(building: string, rows: ReportRow[], comments: 
         <h3 class="section-title">${title}</h3>
         ${[...units.keys()].sort(naturalCompare).map((unit) => {
           // The unit's heading is the name it was given, as given ("Apt 1A"), else
-          // the unit as recorded, with "Unit" before a bare number.
+          // the unit as recorded: "Unit" before a bare number ("101"), a name
+          // ("Flat 7", "Unit 001") as it is.
           const label = (units.get(unit) || [])[0]?.unitLabel || unit;
           return `
-        <div class="unit-title">${escapeHtml(label !== unit ? label : /^unit/i.test(unit) ? unit : `Unit ${unit}`)}</div>
+        <div class="unit-title">${escapeHtml(label !== unit ? label : /^\d/.test(unit) ? `Unit ${unit}` : unit)}</div>
         ${generateDeficiencyTable(units.get(unit) || [], options)}`;
         }).join('')}`;
   };

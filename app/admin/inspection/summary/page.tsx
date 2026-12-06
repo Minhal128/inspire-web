@@ -35,6 +35,7 @@ import {
   uniqueReportFindings,
   formatPoints,
   propertyBuildings,
+  reportBuilding,
   propertyUnitNames,
   reportScores,
   rowRules,
@@ -476,17 +477,22 @@ function NSPIREInspectionSummaryContent() {
             if (serverUnlocked) setIsReportUnlocked(true);
 
             // The units inspected: every unit with a record of its own, and
-            // every unit something was found or noted in.
+            // every unit something was found or noted in. A record names its
+            // building by id ("B1") and a finding by the name it was given
+            // ("Block C"): both go through reportBuilding, or one unit counts twice.
             const inspectedUnits = new Set<string>();
+            const buildingNamesForCount = propertyBuildings(propertyData);
+            const inspectedKey = (building: unknown, unit: unknown) =>
+                `${reportBuilding(building, buildingNamesForCount).toUpperCase()}|${String(unit).toUpperCase()}`;
             uniqueRecords.forEach(record => {
                 if (scoreArea(record.area) === 'unit' && record.unit) {
-                    inspectedUnits.add(`${record.building}|${record.unit}`);
+                    inspectedUnits.add(inspectedKey(record.building, record.unit));
                 }
             });
             finalFindings.forEach((f: any) => {
                 const found = findingFacts(f);
                 if (found.area === 'unit' && found.unit) {
-                    inspectedUnits.add(`${found.building.toUpperCase()}|${found.unit.toUpperCase()}`);
+                    inspectedUnits.add(inspectedKey(found.building, found.unit));
                 }
             });
 
