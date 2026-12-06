@@ -3,6 +3,7 @@
 import Header from "./Header";
 import Footer from "./Footer";
 import CookieConsent from "./CookieConsent";
+import { COOKIE_BANNER_ENABLED } from "@/lib/featureFlags";
 
 export default function MainLayout({
   children,
@@ -14,7 +15,8 @@ export default function MainLayout({
       <Header />
       <main className="flex-grow">{children}</main>
       <Footer />
-      <CookieConsent />
+      {/* Switched off at the client's request, not removed: lib/featureFlags.ts. */}
+      {COOKIE_BANNER_ENABLED && <CookieConsent />}
     </div>
   );
 }

@@ -31,6 +31,8 @@ import {
   formatPoints,
   findingPictures,
   inspectionTypeLabel,
+  placeLabel,
+  unitLabel,
   reportBuilding,
   reportBuildings,
   reportScores,
@@ -48,7 +50,7 @@ import {
 } from './nspireReport';
 
 /** A deficiency as the report draws it: scored, and filed under a building. */
-type ReportRow = DeficiencyEntry & RowRules & { filedUnder: string; scored: ScoreArea | null };
+type ReportRow = DeficiencyEntry & RowRules & { filedUnder: string; unitLabel: string; place: string; scored: ScoreArea | null };
 
 /** How wide each column of a deficiency table is, in the order of DEFICIENCY_COLUMNS. */
 const DEFICIENCY_COLUMN_WIDTHS = ['12.5%', '15%', '8.8%', '17.9%', '4.9%', '9.1%', '7.9%', '6.7%', '8%', '9.2%'];
@@ -647,7 +649,7 @@ function generateDeficiencyTable(rows: ReportRow[], options: PDFGenerationOption
                 <td class="left-align">
                   <div class="deficiency-name">${escapeHtml(row.deficiencyName)}</div>
                   <div class="nspire-code">${escapeHtml(row.nspireCode)}</div>
-                  <div class="location-info">${escapeHtml(row.filedUnder)} | ${escapeHtml(row.unit || '-')}</div>
+                  <div class="location-info">${escapeHtml(row.filedUnder)} | ${escapeHtml(row.unitLabel || '-')}${row.place ? ` | ${escapeHtml(row.place)}` : ''}</div>
                 </td>
                 <td class="left-align">${escapeHtml(row.comments || '')}</td>
                 <td><div class="deficiency-photos ${photos.length > 1 ? 'multiple' : ''}">${photos.map((photo, index) =>
@@ -693,9 +695,14 @@ function generateBuildingSection(building: string, rows: ReportRow[], comments: 
     });
     return `
         <h3 class="section-title">${title}</h3>
-        ${[...units.keys()].sort(naturalCompare).map((unit) => `
-        <div class="unit-title">${escapeHtml(/^unit/i.test(unit) ? unit : `Unit ${unit}`)}</div>
-        ${generateDeficiencyTable(units.get(unit) || [], options)}`).join('')}`;
+        ${[...units.keys()].sort(naturalCompare).map((unit) => {
+          // The unit's heading is the name it was given, as given ("Apt 1A"), else
+          // the unit as recorded, with "Unit" before a bare number.
+          const label = (units.get(unit) || [])[0]?.unitLabel || unit;
+          return `
+        <div class="unit-title">${escapeHtml(label !== unit ? label : /^unit/i.test(unit) ? unit : `Unit ${unit}`)}</div>
+        ${generateDeficiencyTable(units.get(unit) || [], options)}`;
+        }).join('')}`;
   };
 
   // A deficiency that names none of the three areas is still shown.
@@ -820,12 +827,19 @@ export function generateEnhancedNSPIREReportHTML(
   // report: the scores above the tables are the sum of what the tables show.
   const counts = reportCounts(report);
   const names = report.buildingNames || [];
-  const rows: ReportRow[] = withoutGeneralComments(report.deficiencies).map((deficiency) => ({
-    ...deficiency,
-    ...rowRules(deficiency, counts.sampleSize),
-    filedUnder: reportBuilding(deficiency.building, names),
-    scored: scoreArea(deficiency.area),
-  }));
+  const unitNames = report.unitNames || {};
+  const rows: ReportRow[] = withoutGeneralComments(report.deficiencies).map((deficiency) => {
+    const filedUnder = reportBuilding(deficiency.building, names);
+    return {
+      ...deficiency,
+      ...rowRules(deficiency, counts.sampleSize),
+      filedUnder,
+      // The unit by the name it was given, and where in it the finding was.
+      unitLabel: unitLabel(unitNames, filedUnder, deficiency.building, deficiency.unit),
+      place: placeLabel(deficiency.room),
+      scored: scoreArea(deficiency.area),
+    };
+  });
   const scores = reportScores(rows);
   const buildings = reportBuildings(names, [...rows, ...generalComments]);
   const filedComments = generalComments.map((entry) => ({

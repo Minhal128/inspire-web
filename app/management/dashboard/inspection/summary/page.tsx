@@ -35,6 +35,7 @@ import {
   uniqueReportFindings,
   formatPoints,
   propertyBuildings,
+  propertyUnitNames,
   reportScores,
   rowRules,
   sampleSize as sampleSizeFor,
@@ -381,9 +382,13 @@ function NSPIREInspectionSummaryContent() {
             });
 
             // Fetch finalized inspections (completed)
+            // Every finished inspection of the property: the server answers
+            // ten at a time unless asked for more, and the findings of the
+            // eleventh onwards were left out of the report.
             const inspectionsRes = await inspectionsAPI.getAll({
               property: propertyId,
-              status: 'completed'
+              status: 'completed',
+              limit: 1000
             });
 
             let allFindings: any[] = [];
@@ -404,7 +409,10 @@ function NSPIREInspectionSummaryContent() {
                 if (insp.isReportUnlocked) serverUnlocked = true;
                 
                 uniqueRecords.set(key, {
-                    findings: insp.findings || insp.deficiencies || [],
+                    // Every finished inspection of this place keeps its findings: two
+                    // of them shared this key, and the later one wiped out the first's.
+                    // uniqueReportFindings drops the duplicates among them.
+                    findings: [...(uniqueRecords.get(key)?.findings || []), ...(insp.findings || insp.deficiencies || [])],
                     building: bldg,
                     unit: unit,
                     area: insp.inspectionType || 'Final',
@@ -737,6 +745,8 @@ function NSPIREInspectionSummaryContent() {
       inspectionCounts: { buildings: buildingNames.length, units: totalUnits, sampleSize, unitsInspected },
       // Every building of the property has its block in the report.
       buildingNames,
+      // The names the units were given, by building (lib/reportRules).
+      unitNames: propertyUnitNames(property),
       occupancyInfo: {
         totalUnits: property?.units ?? 1,
         occupiedUnits: property?.occupiedUnits || (property?.units ?? 1),

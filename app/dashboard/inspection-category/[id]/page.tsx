@@ -96,7 +96,6 @@ export default function InspectionCategoryPage() {
     const id = params.id as string
     const [property, setProperty] = useState<any>(null)
     const [user, setUser] = useState<any>(null)
-    const [units, setUnits] = useState<any[]>([])
     const [loading, setLoading] = useState(true)
     const [expandedSection, setExpandedSection] = useState<string | null>(null)
     const [outsideStatuses, setOutsideStatuses] = useState<Record<string, ItemStatus>>({})
@@ -248,10 +247,10 @@ export default function InspectionCategoryPage() {
     // Get total samples based on NSPIRE Sampling Table (same as app)
     const totalSamples = useMemo(() => {
         // Use the total units from URL or property to find required sample size 'n'
-        const count = searchParams.has('totalUnits') ? urlTotalUnits : (urlTotalUnits || property?.units || units?.length || 0);
+        const count = searchParams.has('totalUnits') ? urlTotalUnits : (urlTotalUnits || property?.units || 0);
         const sampling = getSamplingRequirements(count);
         return count === 0 ? 0 : (sampling.requiredSize || 20);
-    }, [searchParams, urlTotalUnits, property?.units, units?.length]);
+    }, [searchParams, urlTotalUnits, property?.units]);
 
     const getCurrentItemUnit = useCallback(() =>
         currentSection === 'unit' ? (activeInspectionUnit || '-') : '-',
@@ -553,22 +552,11 @@ export default function InspectionCategoryPage() {
 
             if (propRes.success) {
                 setProperty(propRes.property)
-                try {
-                    const unitsRes = await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5005'}/api/inspections/sample-units`, {
-                        method: 'POST',
-                        headers: {
-                            'Content-Type': 'application/json',
-                            'Authorization': `Bearer ${localStorage.getItem('token')}`
-                        },
-                        body: JSON.stringify({ propertyId: id })
-                    });
-                    const unitsData = await unitsRes.json();
-                    if (unitsData.success) {
-                        setUnits([...(unitsData.data.primaryUnits || []), ...(unitsData.data.alternateUnits || [])]);
-                    }
-                } catch (e) {
-                    console.error("Error fetching units:", e);
-                }
+                // The building's own names, saved with the property
+                // (buildingDetails): the name it was given, and its units' names.
+                const detail = (propRes.property.buildingDetails || []).find((d: any) => d.buildingId === urlBuilding)
+                if (detail?.name) { setBuildingName(detail.name); setTempBuildingName(detail.name) }
+                if (detail?.unitNames && typeof detail.unitNames === 'object') setUnitNames({ ...detail.unitNames })
             }
             if (userRes.success) {
                 setUser(userRes.user)
@@ -1431,14 +1419,19 @@ export default function InspectionCategoryPage() {
         if (urlTotalUnits > 0) {
             return Array.from({ length: urlTotalUnits }, (_, i) => `Unit ${String(i + 1).padStart(3, '0')}`);
         }
-        if (units && units.length > 0) {
-            return units.map(u => u.unitNumber || u.unitId || String(u));
+        // The building's allocation, as the property page split it. The server's
+        // sampler used to be asked here, and it drew a fresh random set on every
+        // visit, so the units changed under the inspector.
+        const detail = (property?.buildingDetails || []).find((d: any) => d.buildingId === urlBuilding)
+        const allocated = Number(detail?.unitsForInspection) || 0
+        if (allocated > 0) {
+            return Array.from({ length: allocated }, (_, i) => `Unit ${String(i + 1).padStart(3, '0')}`);
         }
         if (property && property.units > 0) {
             return Array.from({ length: property.units }, (_, i) => `${i + 1}`);
         }
         return [];
-    }, [searchParams, urlTotalUnits, units, property]);
+    }, [searchParams, urlTotalUnits, property]);
 
     const unitProgress = useMemo(() => {
         const unitsOnly = completedUnits.filter(u => u !== 'Outside' && u !== 'Inside');
@@ -1453,6 +1446,21 @@ export default function InspectionCategoryPage() {
         return rawUnitIds.map(uid => unitNames[uid] || uid).join(", ");
     }, [rawUnitIds, unitNames]);
 
+    // The building's name and its units' names are kept on the property
+    // (buildingDetails), so the report and every other device read them.
+    const persistBuildingDetail = async (patch: Record<string, unknown>) => {
+        const details = [...((property?.buildingDetails || []) as any[])]
+        const index = details.findIndex((d: any) => d.buildingId === urlBuilding)
+        if (index >= 0) details[index] = { ...details[index], ...patch }
+        else details.push({ buildingId: urlBuilding, ...patch })
+        try {
+            await propertiesAPI.update(id, { buildingDetails: details })
+            setProperty((current: any) => (current ? { ...current, buildingDetails: details } : current))
+        } catch (error) {
+            console.error('Could not save the name on the property:', error)
+        }
+    };
+
     // Open unit edit modal
     const openUnitEditModal = () => {
         const temp: Record<string, string> = {};
@@ -1464,6 +1472,7 @@ export default function InspectionCategoryPage() {
     // Save unit names
     const handleSaveUnitNames = () => {
         setUnitNames({ ...tempUnitNames });
+        persistBuildingDetail({ unitNames: { ...tempUnitNames } });
         setEditUnitsModalOpen(false);
         toast.success('Unit names updated successfully!', { position: 'top-right' });
     };
@@ -1476,7 +1485,10 @@ export default function InspectionCategoryPage() {
 
     // Save building name
     const handleSaveBuildingName = () => {
-        setBuildingName(tempBuildingName.trim() || 'B1');
+        const name = tempBuildingName.trim() || urlBuilding;
+        setBuildingName(name);
+        localStorage.setItem(`buildingDisplayName_${id}_${urlBuilding}`, name);
+        persistBuildingDetail({ name });
         setEditBuildingModalOpen(false);
         toast.success('Building name updated successfully!', { position: 'top-right' });
     };

@@ -1,5 +1,7 @@
 "use client"
 
+import { propertyProgressPercent } from "@/lib/inspectionProgress"
+
 import { useState, useEffect, useMemo } from "react"
 import { useRouter } from "next/navigation"
 import AdminDashboardLayout from "@/components/AdminDashboardLayout"
@@ -220,29 +222,8 @@ export default function InspectionStatusPage() {
                 p.inspectionData?.findings || p.inspectionData?.deficiencies || []
             )
 
-            const uniqueTasks = new Set()
-            propProgress.forEach((p: any) => {
-                const type = String(p.inspectionType || '').toLowerCase()
-                const buildingId = p.buildingId || 'B1'
-                if (type.startsWith('unit_')) {
-                    uniqueTasks.add(`${buildingId}_unit_${p.unitId}`)
-                } else if (type === 'inside' || type === 'outside') {
-                    uniqueTasks.add(`${buildingId}_${type}`)
-                }
-            })
-            
-            const propAny = prop as any
-            const actualUnitsForInspection = prop.buildingDetails && prop.buildingDetails.length > 0
-                ? prop.buildingDetails.reduce((sum: number, b: any) => sum + (b.unitsForInspection || 0), 0)
-                : propAny.calculatedUnits !== undefined ? propAny.calculatedUnits : (prop.units ?? 0)
-            
-            const totalTasks = ((prop.buildings || 0) * 2) + actualUnitsForInspection
-            
-            if (totalTasks > 0) {
-                progressMap[propId] = Math.min(100, Math.round((uniqueTasks.size / totalTasks) * 100))
-            } else {
-                progressMap[propId] = 0
-            }
+            // By the one rule (lib/inspectionProgress.ts): what the app and the other lists show.
+            progressMap[propId] = propertyProgressPercent(prop, data.progress)
         })
         return { progressMap, deficiencyMap }
       }

@@ -200,11 +200,31 @@ export default function PropertyDetailsPage() {
         const updated = { ...editableBuildingNames, [buildingId]: newName }
         setEditableBuildingNames(updated)
         localStorage.setItem(`buildingNames_${id}`, JSON.stringify(updated))
+        persistBuildingDetails({ [buildingId]: { name: newName } })
         setEditingBuildingId(null)
     }
 
     const getBuildingDisplayName = (buildingId: string) =>
         editableBuildingNames[buildingId] || buildingId
+
+    // What a building is called and how many of its units are to be inspected
+    // are kept on the property (buildingDetails), where the report, the lists
+    // and the app read them. They used to live in this browser alone.
+    const persistBuildingDetails = async (patches: Record<string, Record<string, unknown>>) => {
+        if (!property) return
+        const details = [...((property.buildingDetails || []) as any[])]
+        for (const [buildingId, patch] of Object.entries(patches)) {
+            const index = details.findIndex((d: any) => d.buildingId === buildingId)
+            if (index >= 0) details[index] = { ...details[index], ...patch }
+            else details.push({ buildingId, ...patch })
+        }
+        try {
+            await propertiesAPI.update(id, { buildingDetails: details })
+            setProperty((current: any) => (current ? { ...current, buildingDetails: details } : current))
+        } catch (error) {
+            console.error('Could not save the building details:', error)
+        }
+    }
 
     useEffect(() => {
         if (id) {
@@ -222,6 +242,12 @@ export default function PropertyDetailsPage() {
 
             if (propRes.success) {
                 setProperty(propRes.property)
+                // Building names saved with the property win over this browser's.
+                const savedNames: Record<string, string> = {}
+                for (const detail of propRes.property.buildingDetails || []) {
+                    if (detail?.buildingId && detail?.name) savedNames[detail.buildingId] = detail.name
+                }
+                if (Object.keys(savedNames).length) setEditableBuildingNames((current) => ({ ...current, ...savedNames }))
             }
             if (userRes.success) {
                 setUser(userRes.user)
@@ -318,6 +344,21 @@ export default function PropertyDetailsPage() {
             unitsForInspection: editableInspectionUnits[b.buildingId] ?? b.unitsForInspection,
         }))
     }, [initialBuildings, editableInspectionUnits])
+
+    // The allocation goes on the property once the coverage is chosen. The
+    // lists and the app count progress against it; it used to live in this
+    // page alone, so a property read as 100% once its Outside and Inside were
+    // done, units or no units.
+    useEffect(() => {
+        if (!property || !searchParams.get('coverage') || buildings.length === 0) return
+        const stored = (property.buildingDetails || []) as any[]
+        const changed = buildings.some((b) => {
+            const detail = stored.find((d: any) => d.buildingId === b.buildingId)
+            return !detail || Number(detail.unitsForInspection || 0) !== b.unitsForInspection || Number(detail.totalUnits || 0) !== b.totalUnits
+        })
+        if (!changed) return
+        persistBuildingDetails(Object.fromEntries(buildings.map((b) => [b.buildingId, { totalUnits: b.totalUnits, unitsForInspection: b.unitsForInspection }])))
+    }, [buildings, property, searchParams])
 
     const overallProgress = useMemo(() => {
         if (!buildings.length) return 0

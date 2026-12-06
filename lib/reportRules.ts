@@ -519,10 +519,70 @@ export function propertyBuildings(property: Loose | null | undefined): string[] 
   const count = Math.max(Math.floor(Number(property?.buildings)) || 0, details.length);
   const names: string[] = [];
   for (let index = 0; index < count; index++) {
-    const given = String(details[index]?.buildingId ?? details[index]?.name ?? '').trim();
+    // The name the building was given wins over its id ("B1"): the client
+    // names buildings and wants those names in the report.
+    const given = firstText(details[index]?.name, details[index]?.buildingId);
     names.push(given || `B${index + 1}`);
   }
   return names;
+}
+
+/** The names a property's units were given, by building. */
+export type UnitNames = Record<string, Record<string, string>>;
+
+/**
+ * The custom names a property's units were given (buildingDetails[].unitNames),
+ * keyed by the building's id, its name and its number ("B2"), so a row finds
+ * them whichever of the three it names its building by. Keys are lower case.
+ */
+export function propertyUnitNames(property: Loose | null | undefined): UnitNames {
+  const details: Loose[] = Array.isArray(property?.buildingDetails) ? property.buildingDetails : [];
+  const names: UnitNames = {};
+  details.forEach((detail, index) => {
+    const given = detail?.unitNames;
+    const entries: Loose | null = given instanceof Map ? Object.fromEntries(given) : given && typeof given === 'object' ? given : null;
+    if (!entries) return;
+    const map: Record<string, string> = {};
+    for (const [unit, name] of Object.entries(entries)) {
+      const text = firstText(name);
+      if (text && text !== firstText(unit)) map[firstText(unit).toLowerCase()] = text;
+    }
+    if (Object.keys(map).length === 0) return;
+    for (const key of [detail?.buildingId, detail?.name, `B${index + 1}`]) {
+      const token = firstText(key).toLowerCase();
+      if (token) names[token] = { ...(names[token] || {}), ...map };
+    }
+  });
+  return names;
+}
+
+/**
+ * What a unit is called in the report: the name it was given, else the unit
+ * as recorded. Looked up under the building the row is filed under and the
+ * building the row names.
+ */
+export function unitLabel(unitNames: UnitNames | null | undefined, building: unknown, recordedBuilding: unknown, unit: unknown): string {
+  const recorded = firstText(unit);
+  if (!recorded || recorded === '-') return recorded;
+  for (const key of [building, recordedBuilding]) {
+    const named = unitNames?.[firstText(key).toLowerCase()]?.[recorded.toLowerCase()];
+    if (named) return named;
+  }
+  return recorded;
+}
+
+/**
+ * Where a finding was found, when that says more than "somewhere":
+ * "Kitchen", "Building Site S". The screens write "-", "Multiple" or
+ * "General" where nothing was chosen, and the app writes the section
+ * ("Outside", "Inside") for a finding made on the section itself. A
+ * location that only names the unit ("Unit 104") is the unit, which the
+ * row says already, not a place in it.
+ */
+export function placeLabel(value: unknown): string {
+  const text = firstText(value);
+  if (!text || NO_PLACE.test(text) || /^(general|multiple|unit multiple|outside|inside|units?)$/i.test(text)) return '';
+  return unitNamedBy(text) ? '' : text;
 }
 
 /**

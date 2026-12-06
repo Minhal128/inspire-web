@@ -1,5 +1,7 @@
 "use client"
 
+import { propertyProgressPercent } from "@/lib/inspectionProgress"
+
 import { useState, useEffect, useMemo } from "react"
 import { useRouter } from "next/navigation"
 import DashboardLayout from "@/components/DashboardLayout"
@@ -180,35 +182,8 @@ export default function Dashboard() {
         
         propertyList.forEach(prop => {
             const propId = prop._id
-            const propProgress = data.progress.filter((p: any) => 
-                p.propertyId === propId || p.propertyId?._id === propId
-            )
-            
-            // Heuristic: Count unique units/categories completed per building
-            const uniqueTasks = new Set()
-            propProgress.forEach((p: any) => {
-                const type = String(p.inspectionType || '').toLowerCase()
-                const buildingId = p.buildingId || 'B1'
-                if (type.startsWith('unit_')) {
-                    uniqueTasks.add(`${buildingId}_unit_${p.unitId}`)
-                } else if (type === 'inside' || type === 'outside') {
-                    uniqueTasks.add(`${buildingId}_${type}`)
-                }
-            })
-            
-            // Total tasks = (buildings * 2) + allocated units for inspection
-            // Use buildingDetails.unitsForInspection if available, then calculatedUnits, then prop.units
-            const actualUnitsForInspection = prop.buildingDetails && prop.buildingDetails.length > 0
-                ? prop.buildingDetails.reduce((sum: number, b: any) => sum + (b.unitsForInspection || 0), 0)
-                : (prop.calculatedUnits ?? prop.units)
-            
-            const totalTasks = (prop.buildings * 2) + actualUnitsForInspection
-            
-            if (totalTasks > 0) {
-                progressMap[propId] = Math.min(100, Math.round((uniqueTasks.size / totalTasks) * 100))
-            } else {
-                progressMap[propId] = 0
-            }
+            // By the one rule (lib/inspectionProgress.ts): what the app and the other lists show.
+            progressMap[propId] = propertyProgressPercent(prop, data.progress)
         })
         setPropertyProgress(progressMap)
       }

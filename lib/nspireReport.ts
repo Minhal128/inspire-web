@@ -195,6 +195,8 @@ export interface NSPIREInspectionReport {
     // report has a block for each of them, the ones with nothing found too.
     inspectionCounts?: InspectionCounts;
     buildingNames?: string[];
+    /** The names the units were given, by building: the report prints them in place of the recorded unit ids. */
+    unitNames?: Record<string, Record<string, string>>;
 
     // Deficiency Summary (shown at beginning)
     summary: DeficiencySummary;

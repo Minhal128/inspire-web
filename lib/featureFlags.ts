@@ -22,3 +22,10 @@ export const EXPORT_IN_PROGRESS_ENABLED: boolean = false
 
 /** "Summary" on the unit page, and the summary of an inspection still in progress. */
 export const IN_PROGRESS_SUMMARY_ENABLED: boolean = false
+
+/**
+ * The cookie banner on the public pages. Off at the client's request
+ * (6 Dec 2026): the "Accept All Cookies" box that met every first visit.
+ * The banner and its preferences are still in components/CookieConsent.tsx.
+ */
+export const COOKIE_BANNER_ENABLED: boolean = false
