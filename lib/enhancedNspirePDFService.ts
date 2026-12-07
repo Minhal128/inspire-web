@@ -33,6 +33,7 @@ import {
   inspectionTypeLabel,
   placeLabel,
   unitLabel,
+  unitChecklistLabel,
   reportBuilding,
   reportBuildings,
   reportScores,
@@ -672,9 +673,13 @@ function generateDeficiencyTable(rows: ReportRow[], options: PDFGenerationOption
  * A building's block: its outside, inside and unit deficiencies, each said to
  * have none when it has none. The same block is drawn for every building.
  */
-function generateBuildingSection(building: string, rows: ReportRow[], comments: GeneralCommentEntry[], options: PDFGenerationOptions): string {
+function generateBuildingSection(building: string, rows: ReportRow[], comments: GeneralCommentEntry[], checklist: { area: ScoreArea; label: string; status: string }[], options: PDFGenerationOptions): string {
   const areaBlock = (area: ScoreArea, title: string): string => {
     const found = rows.filter((row) => row.scored === area);
+    const summary = checklist.filter(row => row.area === area).map(row =>
+      '<div class="unit-title">' + (row.label ? escapeHtml(row.label) + ' — ' : '') + escapeHtml(row.status) + '</div>'
+    ).join('');
+    if (found.length === 0 && summary) return `<h3 class="section-title">${title}</h3>${summary}`;
     if (found.length === 0) {
       return `
         <h3 class="section-title">${title}</h3>
@@ -683,6 +688,7 @@ function generateBuildingSection(building: string, rows: ReportRow[], comments: 
     if (area !== 'unit') {
       return `
         <h3 class="section-title">${title}</h3>
+        ${summary}
         ${generateDeficiencyTable(found, options)}`;
     }
 
@@ -695,6 +701,7 @@ function generateBuildingSection(building: string, rows: ReportRow[], comments: 
     });
     return `
         <h3 class="section-title">${title}</h3>
+        ${summary}
         ${[...units.keys()].sort(naturalCompare).map((unit) => {
           // The unit's heading is the name it was given, as given ("Apt 1A"), else
           // the unit as recorded: "Unit" before a bare number ("101"), a name
@@ -726,7 +733,7 @@ function generateBuildingSection(building: string, rows: ReportRow[], comments: 
 /**
  * Every building of the property, each with its block
  */
-function generateEnhancedDeficiencyTable(buildings: string[], rows: ReportRow[], comments: GeneralCommentEntry[], options: PDFGenerationOptions): string {
+function generateEnhancedDeficiencyTable(buildings: string[], rows: ReportRow[], comments: GeneralCommentEntry[], checklist: { building: string; area: ScoreArea; label: string; status: string }[], options: PDFGenerationOptions): string {
   if (buildings.length === 0) {
     return `
       <div class="deficiency-details-section">
@@ -741,6 +748,7 @@ function generateEnhancedDeficiencyTable(buildings: string[], rows: ReportRow[],
         building,
         rows.filter((row) => row.filedUnder.toLowerCase() === building.toLowerCase()),
         comments.filter((entry) => entry.building.toLowerCase() === building.toLowerCase()),
+        checklist.filter(row => row.building === building),
         options
       )
     )
@@ -842,9 +850,21 @@ export function generateEnhancedNSPIREReportHTML(
     };
   });
   const scores = reportScores(rows);
-  const buildings = reportBuildings(names, [...rows, ...generalComments]);
+  const checklist = [
+    ...(report.areaChecklist || []).map(result => ({
+      building: reportBuilding(result.building, names), area: result.area, label: '', status: unitChecklistLabel(result),
+    })),
+    ...(report.unitChecklist || []).map(result => ({
+      area: 'unit' as const,
+      building: reportBuilding(result.building, names),
+      label: unitLabel(unitNames, reportBuilding(result.building, names), result.building, result.unit),
+      status: unitChecklistLabel(result),
+    })),
+  ];
+  const buildings = reportBuildings(names, [...rows, ...generalComments, ...checklist]);
   const filedComments = generalComments.map((entry) => ({
     ...entry, building: reportBuilding(entry.building, names),
+    unit: unitLabel(unitNames, reportBuilding(entry.building, names), entry.building, entry.unit),
   }));
 
   return `
@@ -863,7 +883,7 @@ export function generateEnhancedNSPIREReportHTML(
     ${options.includeSummaryPage ? generateEnhancedSummaryPage(scores, counts, rows) : ''}
 
     ${options.includeDetailedDeficiencies
-      ? generateEnhancedDeficiencyTable(buildings, rows, filedComments, options)
+      ? generateEnhancedDeficiencyTable(buildings, rows, filedComments, checklist, options)
       : generateGeneralCommentsSection(filedComments, options)}
 
     <div class="avoid-break">

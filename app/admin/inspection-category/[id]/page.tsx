@@ -1,6 +1,6 @@
 "use client"
 
-import { findingFacts, findingsFromProgress, uniqueReportFindings } from "@/lib/reportRules"
+import { checklistAnswers, propertyUnitNames, savedUnitChecklist, previousUnitNames, findingFacts, findingsFromProgress, uniqueReportFindings } from "@/lib/reportRules"
 import { isGeneralCommentFinding } from "@/lib/generalComments"
 import { IN_PROGRESS_SUMMARY_ENABLED } from "@/lib/featureFlags"
 
@@ -393,12 +393,15 @@ export default function InspectionCategoryPage() {
             setSavedODItems(new Set());
             setSavedODFormData({});
 
-            fetchData();
-            loadSavedProgress();
+            let active = true;
+            fetchData().then(loaded => {
+                if (active) loadSavedProgress(loaded, () => active);
+            });
+            return () => { active = false; };
         }
     }, [id, urlBuilding, activeInspectionUnit]);
 
-    const loadSavedProgress = async () => {
+    const loadSavedProgress = async (loaded: any, isCurrent: () => boolean) => {
         try {
             // Fetch ALL progress for this property to populate all progress bars
             const res = await inspectionsAPI.getProgress({
@@ -406,6 +409,7 @@ export default function InspectionCategoryPage() {
                 building_id: urlBuilding
             });
 
+            if (!isCurrent()) return;
             if ((res as any).success && (res as any).progress) {
                 // Find Inside and Outside progress for this building
                 const outsideRec = (res as any).progress.find((p: any) => {
@@ -426,26 +430,14 @@ export default function InspectionCategoryPage() {
                     return typeMatch && (pUnitId === bId || pBldgId === bId || isB1Match);
                 });
 
-                if (outsideRec && outsideRec.responses) setOutsideStatuses(outsideRec.responses);
-                if (insideRec && insideRec.responses) setInsideStatuses(insideRec.responses);
+                if (outsideRec && outsideRec.responses) setOutsideStatuses(checklistAnswers(outsideRec.responses, OUTSIDE_ITEMS, 'label'));
+                if (insideRec && insideRec.responses) setInsideStatuses(checklistAnswers(insideRec.responses, INSIDE_ITEMS, 'label'));
 
                 // If a unit is active, find its progress too
-                if (activeInspectionUnit) {
-                    const unitRec = (res as any).progress.find((p: any) => {
-                        const pType = String(p.inspectionType || '').toLowerCase();
-                        const typeMatch = pType === 'unit'
-                            || pType === `unit_${activeInspectionUnit}`.toLowerCase()
-                            || pType === `unit_${urlBuilding}_${activeInspectionUnit}`.toLowerCase();
-                        const uId = String(activeInspectionUnit).toUpperCase();
-                        const pUnitId = String(p.unitId).toUpperCase();
-                        const bId = String(urlBuilding || '').toUpperCase();
-                        const pBldgId = String(p.buildingId || '').toUpperCase();
-
-                        // Cross-building fix: ensure buildingId matches
-                        return typeMatch && pUnitId === uId && (pBldgId === bId || !pBldgId);
-                    });
-                    if (unitRec && unitRec.responses) setUnitStatuses(unitRec.responses);
-                }
+                const unitRec = savedUnitChecklist(
+                    res.progress || [], urlBuilding, activeInspectionUnit, propertyUnitNames(loaded)
+                );
+                if (unitRec?.responses) setUnitStatuses(checklistAnswers(unitRec.responses, UNIT_ITEMS, 'label'));
 
                 setPropertyFindings(uniqueReportFindings(
                     findingsFromProgress((res as any).progress),
@@ -455,6 +447,7 @@ export default function InspectionCategoryPage() {
                 const restoredSnapshots: Record<string, any> = {};
                 const restoredSavedODKeys = new Set<string>();
                 (res as any).progress.forEach((p: any) => {
+                    if (/^unit(?:_|$)/i.test(p.inspectionType) && p !== unitRec) return;
                     if (p.inspectionData && p.inspectionData.odFormSnapshots) {
                         Object.entries(p.inspectionData.odFormSnapshots).forEach(([key, val]) => {
                             restoredSnapshots[key] = val;
@@ -524,7 +517,7 @@ export default function InspectionCategoryPage() {
                     inspection_type: `unit_${urlBuilding}_${activeInspectionUnit}`,
                     responses: unitStatuses,
                     building_id: urlBuilding,
-                    inspectionData: { isComplete }
+                    inspectionData: { isComplete, unitKey: Object.keys(unitNames).find(key => unitNames[key] === activeInspectionUnit) || activeInspectionUnit }
                 }));
             }
 
@@ -535,11 +528,6 @@ export default function InspectionCategoryPage() {
         }
     };
 
-    useEffect(() => {
-        if (activeInspectionUnit) {
-            loadSavedProgress();
-        }
-    }, [activeInspectionUnit]);
 
     const fetchData = async () => {
         try {
@@ -560,6 +548,7 @@ export default function InspectionCategoryPage() {
             if (userRes.success) {
                 setUser(userRes.user)
             }
+            return propRes.property;
         } catch (error: any) {
             console.error('Error fetching data:', error)
             toast.error("Failed to load details")
@@ -1234,34 +1223,22 @@ export default function InspectionCategoryPage() {
                         </div>
                         Select All No OD
                     </Button>
-                    <div className="grid grid-cols-2 gap-2">
-                        <Button
-                            onClick={() => selectAll(section, 'OD')}
-                            className={`w-full text-[10px] h-10 font-bold flex items-center justify-center gap-2 uppercase rounded-lg shadow-sm border transition-all ${(() => {
+                    <Button
+                        onClick={() => selectAll(section, 'N/A')}
+                        className={`w-full text-[10px] h-10 font-bold flex items-center justify-center gap-2 uppercase rounded-lg shadow-sm transition-all ${(() => {
+                            const toggleableItems = items.filter(i => !savedODItems.has(`${section}:${i}`));
+                            return toggleableItems.length > 0 && toggleableItems.every(item => statuses[item] === 'N/A');
+                        })() ? 'bg-gray-600 hover:bg-gray-700 text-white' : 'bg-[#006795] hover:bg-[#0a5670] text-white'
+                            }`}
+                    >
+                        <div className="w-4 h-4 bg-white/20 border border-white/40 flex items-center justify-center rounded">
+                            {(() => {
                                 const toggleableItems = items.filter(i => !savedODItems.has(`${section}:${i}`));
-                                return toggleableItems.length > 0 && toggleableItems.every(item => statuses[item] === 'OD');
-                            })() ? 'bg-red-600 hover:bg-red-700 text-white border-red-600' : 'bg-white hover:bg-red-50 text-[#DC2626] border-[#DC2626]'
-                                }`}
-                        >
-                            Observe Deficiency
-                        </Button>
-                        <Button
-                            onClick={() => selectAll(section, 'N/A')}
-                            className={`w-full text-[10px] h-10 font-bold flex items-center justify-center gap-2 uppercase rounded-lg shadow-sm transition-all ${(() => {
-                                const toggleableItems = items.filter(i => !savedODItems.has(`${section}:${i}`));
-                                return toggleableItems.length > 0 && toggleableItems.every(item => statuses[item] === 'N/A');
-                            })() ? 'bg-gray-600 hover:bg-gray-700 text-white' : 'bg-[#006795] hover:bg-[#0a5670] text-white'
-                                }`}
-                        >
-                            <div className="w-4 h-4 bg-white/20 border border-white/40 flex items-center justify-center rounded">
-                                {(() => {
-                                    const toggleableItems = items.filter(i => !savedODItems.has(`${section}:${i}`));
-                                    return toggleableItems.length > 0 && toggleableItems.every(item => statuses[item] === 'N/A') ? <Check className="w-3 h-3 text-white" strokeWidth={4} /> : null;
-                                })()}
-                            </div>
-                            Select All N/A
-                        </Button>
-                    </div>
+                                return toggleableItems.length > 0 && toggleableItems.every(item => statuses[item] === 'N/A') ? <Check className="w-3 h-3 text-white" strokeWidth={4} /> : null;
+                            })()}
+                        </div>
+                        Select All N/A
+                    </Button>
                 </div>
             </div>
 
@@ -1332,11 +1309,7 @@ export default function InspectionCategoryPage() {
                                     Select All No OD
                                 </Button>
                             </th>
-                            <th className="py-2 px-2">
-                                <Button onClick={() => selectAll(section, 'OD')} className="w-full bg-white hover:bg-red-50 text-[#DC2626] border border-[#DC2626] text-[10px] h-8 font-bold flex items-center gap-1.5 px-3 uppercase">
-                                    Observe Deficiency
-                                </Button>
-                            </th>
+                            <th scope="col" className="py-2 px-2 text-xs font-bold">OD</th>
                             <th className="py-2 px-2">
                                 <Button onClick={() => selectAll(section, 'N/A')} className="w-full bg-[#006795] hover:bg-[#0a5670] text-white text-[10px] h-8 font-bold flex items-center gap-1.5 px-3 uppercase">
                                     <div className="w-3 h-3 bg-white border border-cyan-800 flex items-center justify-center">
@@ -1450,6 +1423,9 @@ export default function InspectionCategoryPage() {
     const persistBuildingDetail = async (patch: Record<string, unknown>) => {
         const details = [...((property?.buildingDetails || []) as any[])]
         const index = details.findIndex((d: any) => d.buildingId === urlBuilding)
+        if (patch.unitNames) {
+            patch = { ...patch, unitNameHistory: previousUnitNames(details[index], patch.unitNames as Record<string, string>) }
+        }
         if (index >= 0) details[index] = { ...details[index], ...patch }
         else details.push({ buildingId: urlBuilding, ...patch })
         try {

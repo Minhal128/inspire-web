@@ -37,6 +37,10 @@ import {
   propertyBuildings,
   reportBuilding,
   propertyUnitNames,
+  areaChecklistResults,
+  unitChecklistResults,
+  unitChecklistLabel,
+  unitLabel,
   reportScores,
   rowRules,
   sampleSize as sampleSizeFor,
@@ -480,12 +484,15 @@ function NSPIREInspectionSummaryContent() {
             // every unit something was found or noted in. A record names its
             // building by id ("B1") and a finding by the name it was given
             // ("Block C"): both go through reportBuilding, or one unit counts twice.
+            const namesForUnits = propertyUnitNames(propertyData);
+            const unitChecklist = unitChecklistResults(progData.progress || [], namesForUnits);
             const inspectedUnits = new Set<string>();
             const buildingNamesForCount = propertyBuildings(propertyData);
             const inspectedKey = (building: unknown, unit: unknown) =>
-                `${reportBuilding(building, buildingNamesForCount).toUpperCase()}|${String(unit).toUpperCase()}`;
+                `${reportBuilding(building, buildingNamesForCount).toUpperCase()}|${unitLabel(namesForUnits, reportBuilding(building, buildingNamesForCount), building, unit).toUpperCase()}`;
+            unitChecklist.forEach(row => inspectedUnits.add(inspectedKey(row.building, row.unit)));
             uniqueRecords.forEach(record => {
-                if (scoreArea(record.area) === 'unit' && record.unit) {
+                if (record.unit !== record.building && scoreArea(record.area) === 'unit' && record.unit) {
                     inspectedUnits.add(inspectedKey(record.building, record.unit));
                 }
             });
@@ -513,6 +520,8 @@ function NSPIREInspectionSummaryContent() {
               propertyAddress: propertyData?.address || '-',
               findings: finalFindings,
               deficiencies: finalFindings,
+              unitChecklist,
+              areaChecklist: areaChecklistResults(progData.progress || []),
               unitsInspected: inspectedUnits.size,
               inspectorName
             };
@@ -523,7 +532,7 @@ function NSPIREInspectionSummaryContent() {
 
         if (inspectionData) {
           // Load custom column header if present
-          if (inspectionData.buildingColumnHeader) {
+          if ('buildingColumnHeader' in inspectionData && typeof inspectionData.buildingColumnHeader === 'string' && inspectionData.buildingColumnHeader) {
             setBuildingColumnHeader(inspectionData.buildingColumnHeader)
           }
           // Convert to NSPIRE report format
@@ -601,7 +610,7 @@ function NSPIREInspectionSummaryContent() {
           const data = await paymentsAPI.getStripeSessionStatus(sessionId);
 
           if (!data?.success) {
-            throw new Error(data?.message || 'Unable to verify Stripe payment status.')
+            throw new Error(data && 'message' in data && typeof data.message === 'string' ? data.message : 'Unable to verify Stripe payment status.')
           }
 
           if (data?.isReportUnlocked) {
@@ -753,6 +762,8 @@ function NSPIREInspectionSummaryContent() {
       buildingNames,
       // The names the units were given, by building (lib/reportRules).
       unitNames: propertyUnitNames(property),
+      unitChecklist: data.unitChecklist,
+      areaChecklist: data.areaChecklist,
       occupancyInfo: {
         totalUnits: property?.units ?? 1,
         occupiedUnits: property?.occupiedUnits || (property?.units ?? 1),
@@ -822,6 +833,9 @@ function NSPIREInspectionSummaryContent() {
         byCategory: {},
         repeatDeficiencies: 0,
         newDeficiencies: 3,
+        inside: { lifeThreatening: 0, severe: 0, moderate: 0, low: 0 },
+        outside: { lifeThreatening: 0, severe: 0, moderate: 0, low: 0 },
+        units: { lifeThreatening: 1, severe: 0, moderate: 1, low: 1 },
       },
       categoryBreakdown: [],
       deficiencies: [
@@ -1445,11 +1459,31 @@ function NSPIREInspectionSummaryContent() {
               </div>
             )}
 
+            {!!report.areaChecklist?.length && (
+              <ul className="mb-4 space-y-1" aria-label="Outside and inside checklist results">
+                {report.areaChecklist.map(row => (
+                  <li key={JSON.stringify([row.building, row.area])}>
+                    {reportBuilding(row.building, report.buildingNames || [])} · <strong>{row.area === 'inside' ? 'Inside' : 'Outside'}</strong> — {unitChecklistLabel(row)}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {!!report.unitChecklist?.length && (
+              <ul className="mb-4 space-y-1" aria-label="Unit checklist results">
+                {report.unitChecklist.map(row => (
+                  <li key={JSON.stringify([row.building, row.unit])}>
+                    {reportBuilding(row.building, report.buildingNames || [])} · <strong>{unitLabel(report.unitNames, row.building, row.building, row.unit)}</strong> — {unitChecklistLabel(row)}
+                  </li>
+                ))}
+              </ul>
+            )}
             {report.deficiencies.length === 0 ? (
               <div className="text-center py-12">
-                <div className="text-6xl mb-4">✓</div>
-                <p className="text-xl font-bold text-green-600">No Deficiencies Found</p>
-                <p className="text-gray-600 mt-2">This property passed inspection with no issues identified.</p>
+                {(report.unitChecklist?.some(row => row.od > 0) || report.areaChecklist?.some(row => row.od > 0)) ? (
+                  <p className="font-bold">OD marked on checklist. No detailed findings recorded.</p>
+                ) : (
+                  <p className="text-xl font-bold text-green-600">No Deficiencies Found</p>
+                )}
               </div>
             ) : (
               <div className="space-y-8">
@@ -1950,7 +1984,7 @@ function NSPIREInspectionSummaryContent() {
                       <div key={deficiency.id} className="rounded-lg border border-gray-100 bg-gray-50 p-3">
                         <p className="text-sm font-bold text-gray-900">{deficiency.deficiencyName}</p>
                         <p className="text-xs text-gray-600">{deficiency.deficiencyDetails}</p>
-                        <p className="text-xs font-semibold text-gray-600">{deficiency.area} · {deficiency.building} {deficiency.unit}</p>
+                        <p className="text-xs font-semibold text-gray-600">{deficiency.area} · {deficiency.building} {unitLabel(report.unitNames, deficiency.building, deficiency.building, deficiency.unit)}</p>
                         <div className="mt-2 flex flex-wrap gap-2">
                           {findingPictures(deficiency).map((photo, index) => (
                             <img key={photo} src={photo} alt={`Deficiency photo ${index + 1}`} className="h-20 w-20 rounded-md border object-cover" />

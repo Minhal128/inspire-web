@@ -506,6 +506,7 @@ export const inspectionsAPI = {
       Object.entries(params).filter(([_, v]) => v !== undefined) as [string, string][]
     ).toString();
     return apiRequest<{
+      success: boolean;
       progress?: any[];
     }>(`/api/inspections/progress?${queryString}`);
   },

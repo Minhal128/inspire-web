@@ -527,6 +527,94 @@ export function propertyBuildings(property: Loose | null | undefined): string[] 
   return names;
 }
 
+export interface UnitChecklistResult {
+  building: string;
+  unit: string;
+  od: number;
+  noOd: number;
+  na: number;
+  complete: boolean;
+}
+
+/** Read both web (unit_B1_Unit 001) and phone (Unit_Unit 001) saves. */
+export function checklistUnit(record: Loose): string {
+  const type = firstText(record.inspectionType);
+  if (!/^unit(?:_|$)/i.test(type)) return '';
+  const building = firstText(record.buildingId, record.inspectionData?.buildingId);
+  const recorded = firstText(record.unitId);
+  let suffix = type.slice(5);
+  if (building && suffix.toLowerCase().startsWith(building.toLowerCase() + '_')) suffix = suffix.slice(building.length + 1);
+  const unit = firstText(record.inspectionData?.unitKey, record.inspectionData?.currentUnit, !sameName(recorded, building) ? recorded : '', suffix);
+  return unit && unit !== '-' && !sameName(unit, building) ? unit : '';
+}
+
+/** Progress is returned newest first. The phone may put the building in unitId. */
+export function savedUnitChecklist(records: Loose[], building: string, unit: string, names: UnitNames) {
+  const label = unitLabel(names, building, building, unit);
+  return records.find(record => {
+    const saved = checklistUnit(record);
+    return saved && sameName(firstText(record.buildingId, record.inspectionData?.buildingId), building) &&
+      sameName(unitLabel(names, building, building, saved), label);
+  });
+}
+
+export function checklistAnswers(answers: Loose, items: { id: string; name: string }[], keys: 'id' | 'label') {
+  const result: Record<string, 'OD' | 'No OD' | 'N/A'> = {};
+  for (const { id, name } of items) {
+    const label = id + '. ' + name;
+    const answer = answers[label] ?? answers[id];
+    if (answer === 'OD' || answer === 'No OD' || answer === 'N/A') result[keys === 'id' ? id : label] = answer;
+  }
+  return result;
+}
+
+type ChecklistCounts = Pick<UnitChecklistResult, 'od' | 'noOd' | 'na' | 'complete'>;
+export type AreaChecklistResult = ChecklistCounts & { building: string; area: 'outside' | 'inside' };
+
+function latestChecklistResults<T>(records: Loose[], identify: (record: Loose, building: string) => { key: string; row: T } | undefined): (T & ChecklistCounts)[] {
+  const results = new Map<string, { time: number; result: T & ChecklistCounts }>();
+  for (const record of records) {
+    const building = firstText(record.buildingId, record.inspectionData?.buildingId);
+    const entry = identify(record, building);
+    if (!entry || !record.responses) continue;
+    const time = Date.parse(record.updatedAt || record.createdAt || '') || 0;
+    const previous = results.get(entry.key);
+    if (previous && previous.time >= time) continue;
+    const result = { ...entry.row, noOd: 0, od: 0, na: 0, complete: record.inspectionData?.isComplete === true };
+    for (const answer of Object.values(record.responses)) {
+      if (answer === 'OD') result.od++;
+      if (answer === 'No OD') result.noOd++;
+      if (answer === 'N/A') result.na++;
+    }
+    results.set(entry.key, { time, result });
+  }
+  return [...results.values()].map(({ result }) => result).filter(r => r.od + r.noOd + r.na > 0);
+}
+
+export function unitChecklistResults(records: Loose[], names?: UnitNames): UnitChecklistResult[] {
+  return latestChecklistResults(records, (record, building) => {
+    const unit = checklistUnit(record);
+    if (!unit) return;
+    const label = unitLabel(names, building, building, unit);
+    return { key: JSON.stringify([building.toLowerCase(), label.toLowerCase()]), row: { building, unit } };
+  });
+}
+
+export function areaChecklistResults(records: Loose[]): AreaChecklistResult[] {
+  return latestChecklistResults(records, (record, building) => {
+    const area = firstText(record.inspectionType).toLowerCase().split('_')[0];
+    if (area !== 'outside' && area !== 'inside') return;
+    return { key: JSON.stringify([building.toLowerCase(), area]), row: { building, area: area as 'outside' | 'inside' } };
+  });
+}
+
+export function unitChecklistLabel(result: ChecklistCounts): string {
+  const answers = [[result.od, 'OD'], [result.noOd, 'No OD'], [result.na, 'N/A']] as const;
+  const selected = answers.filter(([count]) => count > 0);
+  if (result.complete && selected.length === 1) return 'All ' + selected[0][1];
+  return selected.map(([count, label]) => label + ' (' + count + ')').join(', ');
+}
+
 /** The names a property's units were given, by building. */
 export type UnitNames = Record<string, Record<string, string>>;
 
@@ -535,6 +623,17 @@ export type UnitNames = Record<string, Record<string, string>>;
  * keyed by the building's id, its name and its number ("B2"), so a row finds
  * them whichever of the three it names its building by. Keys are lower case.
  */
+export function previousUnitNames(detail: Loose | undefined, next: Record<string, string>) {
+  const history = new Map<string, string>();
+  for (const alias of detail?.unitNameHistory || []) history.set(alias.name, alias.unit);
+  for (const [unit, oldName] of Object.entries(detail?.unitNames || {})) {
+    if (typeof oldName === 'string' && oldName && oldName !== unit && next[unit] && next[unit] !== oldName) {
+      history.set(oldName, unit);
+    }
+  }
+  return Array.from(history, ([name, unit]) => ({ name, unit }));
+}
+
 export function propertyUnitNames(property: Loose | null | undefined): UnitNames {
   const details: Loose[] = Array.isArray(property?.buildingDetails) ? property.buildingDetails : [];
   const names: UnitNames = {};
@@ -543,6 +642,12 @@ export function propertyUnitNames(property: Loose | null | undefined): UnitNames
     const entries: Loose | null = given instanceof Map ? Object.fromEntries(given) : given && typeof given === 'object' ? given : null;
     if (!entries) return;
     const map: Record<string, string> = {};
+    const currentNames = new Set(Object.values(entries).map(name => firstText(name).toLowerCase()));
+    for (const alias of detail?.unitNameHistory || []) {
+      const oldName = firstText(alias.name).toLowerCase();
+      const current = firstText(entries[alias.unit], alias.unit);
+      if (oldName && current && !currentNames.has(oldName)) map[oldName] = current;
+    }
     for (const [unit, name] of Object.entries(entries)) {
       const text = firstText(name);
       if (text && text !== firstText(unit)) map[firstText(unit).toLowerCase()] = text;
