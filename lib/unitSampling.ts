@@ -8,10 +8,12 @@
  * Note for anyone comparing with the server: inspire-backend's
  * utils/nspireSampling.js carries a different table (it inspects every unit up
  * to 25, where this one is already down to 15) and shuffles with mulberry32
- * rather than the LCG below, so POST /inspections/sample-units does not agree
+ * rather than the client sampler, so POST /inspections/sample-units does not agree
  * with this. The app's table is the one taken as correct; the server's is a
  * known discrepancy, not something this file should quietly work around.
  */
+
+import { buildingInspectionUnits } from './unitSamplingService';
 
 export interface UnitSample {
   totalUnits: number;
@@ -72,45 +74,6 @@ function getScoringFactor(totalUnits: number): number {
   return 32;
 }
 
-/**
- * The same property always yields the same units. The property id is hashed
- * into a seed, so the choice survives a reload and two inspectors opening the
- * same property are sent to the same doors.
- */
-function generateDeterministicSample(
-  totalUnits: number,
-  unitsToInspect: number,
-  propertyId: string
-): string[] {
-  let hash = 0;
-  for (let i = 0; i < propertyId.length; i++) {
-    const char = propertyId.charCodeAt(i);
-    hash = (hash << 5) - hash + char;
-    hash = hash & hash; // keep it a 32-bit integer
-  }
-
-  const seed = Math.abs(hash);
-
-  const allUnits = Array.from({ length: totalUnits }, (_, i) =>
-    `Unit ${(i + 1).toString().padStart(3, '0')}`
-  );
-
-  if (unitsToInspect >= totalUnits) {
-    return allUnits;
-  }
-
-  const shuffled = [...allUnits];
-  let currentSeed = seed;
-
-  for (let i = shuffled.length - 1; i > 0; i--) {
-    currentSeed = (currentSeed * 9301 + 49297) % 233280;
-    const j = currentSeed % (i + 1);
-    [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
-  }
-
-  return shuffled.slice(0, unitsToInspect);
-}
-
 export function getUnitsToInspect(totalUnits: number): number {
   if (totalUnits < 1) {
     throw new Error(`Property must have at least 1 unit. Property has ${totalUnits} units.`);
@@ -129,7 +92,7 @@ export function generateRandomUnitSample(totalUnits: number, propertyId: string)
   }
 
   const unitsToInspect = getUnitsToInspect(totalUnits);
-  const selectedUnits = generateDeterministicSample(totalUnits, unitsToInspect, propertyId);
+  const selectedUnits = buildingInspectionUnits(totalUnits, unitsToInspect, 'random', propertyId, 'B1');
 
   return { totalUnits, unitsToInspect, selectedUnits };
 }

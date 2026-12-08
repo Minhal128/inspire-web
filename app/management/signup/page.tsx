@@ -5,12 +5,15 @@ import Image from "next/image"
 import { Button } from "@/components/ui/button"
 import { toast } from "react-toastify"
 import { useRouter } from "next/navigation"
+import ProfessionalRoleField from "@/components/ProfessionalRoleField"
+import { rolesForPortal } from "@/lib/reportRules"
 import SocialLoginButtons from "@/components/SocialLoginButtons"
 import { initGoogleLogin, initFacebookLogin, initAppleLogin } from "@/lib/social-auth"
 import { authAPI } from "@/lib/api"
 
 export default function ManagementSignup() {
   const [fullName, setFullName] = useState("")
+  const [professionalRole, setProfessionalRole] = useState("")
   const [email, setEmail] = useState("")
   const [password, setPassword] = useState("")
   const [role, setRole] = useState("management")
@@ -126,7 +129,8 @@ export default function ManagementSignup() {
         password,
         role,
         captchaId,
-        captchaCode.toUpperCase()
+        captchaCode.toUpperCase(),
+        professionalRole
       )
 
       if (response.success) {
@@ -165,6 +169,10 @@ export default function ManagementSignup() {
   }
 
   const handleSocialLogin = async (provider: 'google' | 'facebook' | 'apple') => {
+    if (rolesForPortal(role).length && !rolesForPortal(role).includes(professionalRole)) {
+      toast.error("Select your professional role to continue.")
+      return
+    }
     setIsLoading(true)
     const portal = 'Management'
 
@@ -183,7 +191,8 @@ export default function ManagementSignup() {
         result.email,
         result.fullName || result.email.split('@')[0],
         portal,
-        provider
+        provider,
+        professionalRole
       )
 
       if (response.success) {
@@ -259,6 +268,7 @@ export default function ManagementSignup() {
           </h2>
 
           <form onSubmit={handleSubmit} className="space-y-6">
+            <ProfessionalRoleField portal={role} value={professionalRole} onChange={setProfessionalRole} />
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
               {/* Full Name Field */}
               <div>

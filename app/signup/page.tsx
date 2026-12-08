@@ -5,12 +5,15 @@ import Image from "next/image"
 import { Button } from "@/components/ui/button"
 import { toast } from "react-toastify"
 import { useRouter } from "next/navigation"
+import ProfessionalRoleField from "@/components/ProfessionalRoleField"
+import { rolesForPortal } from "@/lib/reportRules"
 import SocialLoginButtons from "@/components/SocialLoginButtons"
 import { initGoogleLogin, initFacebookLogin, initAppleLogin } from "@/lib/social-auth"
 import { authAPI } from "@/lib/api"
 
 export default function Signup() {
   const [fullName, setFullName] = useState("")
+  const [professionalRole, setProfessionalRole] = useState("")
   const [email, setEmail] = useState("")
   const [password, setPassword] = useState("")
   const [role, setRole] = useState("inspector")
@@ -121,7 +124,8 @@ export default function Signup() {
         password,
         role,
         captchaId,
-        captchaCode.toUpperCase()
+        captchaCode.toUpperCase(),
+        professionalRole
       )
 
       if (response.success) {
@@ -159,8 +163,12 @@ export default function Signup() {
   }
 
   const handleSocialLogin = async (provider: 'google' | 'facebook' | 'apple') => {
+    if (rolesForPortal(role).length && !rolesForPortal(role).includes(professionalRole)) {
+      toast.error("Select your professional role to continue.")
+      return
+    }
     setIsLoading(true)
-    const portal = 'Inspector'
+    const portal = role === 'management' ? 'Management' : role === 'other' ? 'Other' : role === 'inspector' ? 'Inspector' : role
 
     try {
       let result
@@ -177,7 +185,8 @@ export default function Signup() {
         result.email,
         result.fullName || result.email.split('@')[0],
         portal,
-        provider
+        provider,
+        professionalRole
       )
 
       if (response.success) {
@@ -308,22 +317,22 @@ export default function Signup() {
               {/* Role Field */}
               <div>
                 <label htmlFor="role" className="block text-sm font-semibold text-[#006795] mb-2">
-                  Role
+                  Portal
                 </label>
                 <select
                   id="role"
                   value={role}
-                  onChange={(e) => setRole(e.target.value)}
+                  onChange={(e) => { setRole(e.target.value); setProfessionalRole("") }}
                   className="w-full px-4 py-3 rounded-lg bg-[#E8F4F8] border-0 text-gray-900 font-semibold focus:outline-none focus:ring-2 focus:ring-[#006795]"
                 >
                   <option value="inspector">Inspector</option>
-                  <option value="admin">Admin</option>
                   <option value="management">Management</option>
                   <option value="asset-manager">Asset Manager</option>
                   <option value="other">Other</option>
                 </select>
               </div>
             </div>
+            <ProfessionalRoleField portal={role} value={professionalRole} onChange={setProfessionalRole} />
 
             {/* CAPTCHA */}
             <div>

@@ -1,5 +1,6 @@
 "use client"
 
+import { reportInspectorName } from '@/lib/reportRules'
 import { useState, useEffect, useMemo, useCallback, useRef } from "react"
 import { useParams, useRouter, useSearchParams } from "next/navigation"
 import AdminDashboardLayout from "@/components/AdminDashboardLayout"
@@ -9,8 +10,9 @@ import { Button } from "@/components/ui/button"
 import { propertiesAPI, authAPI, inspectionsAPI } from "@/lib/api"
 import { toast } from "react-toastify"
 import { ChevronLeft, CheckCircle2, Clock, X, ChevronRight, Pencil, Check, RefreshCw } from "lucide-react"
-import { generateRandomUnitSample, getUnitsToInspect, getSamplingExplanation } from "@/lib/unitSamplingService"
+import { buildingInspectionUnits, inspectionBuildingRows, getUnitsToInspect, getSamplingExplanation } from "@/lib/unitSamplingService"
 import { EXPORT_IN_PROGRESS_ENABLED } from "@/lib/featureFlags"
+import { unitChecklistResults, propertyUnitNames } from "@/lib/reportRules"
 import { propertyProgress } from "@/lib/inspectionProgress"
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5005'
@@ -74,15 +76,6 @@ function getCompletedUnits(propertyId: string, buildingId: string): string[] {
     return state?.units.filter(u => u.completed).map(u => u.unitName) || []
 }
 
-// Generate unit names for a building
-function generateUnitNames(buildingId: string, count: number): string[] {
-    const names: string[] = []
-    for (let i = 1; i <= count; i++) {
-        names.push(`Unit ${String(i).padStart(3, '0')}`)
-    }
-    return names
-}
-
 export default function PropertyDetailsPage() {
     const params = useParams()
     const router = useRouter()
@@ -137,8 +130,8 @@ export default function PropertyDetailsPage() {
     const buildingNameInputRef = useRef<HTMLInputElement>(null)
 
     // Coverage params from query string or backend property data
-    const coverage = searchParams.get('coverage') || '100'
-    const calculatedUnitsParam = parseInt(searchParams.get('calculatedUnits') || '0')
+    const coverage = searchParams.get('coverage') || property?.inspectionCoverage || '100'
+    const calculatedUnitsParam = Number(searchParams.get('calculatedUnits') ?? property?.calculatedUnits ?? property?.units ?? 0)
     const [showCoverageModal, setShowCoverageModal] = useState(false)
 
     // Load coverage from backend property data if not in URL
@@ -162,6 +155,7 @@ export default function PropertyDetailsPage() {
                 calculatedUnits: newCalculatedUnits
             })
             setShowCoverageModal(false)
+            setEditableInspectionUnits({})
             router.replace(`/admin/property-details/${id}?coverage=${newCoverage}&calculatedUnits=${newCalculatedUnits}`)
         } catch (error) {
             console.error('Failed to save coverage:', error)
@@ -269,76 +263,12 @@ export default function PropertyDetailsPage() {
         // A property with no units has none to inspect, whatever coverage was
         // saved while it still had some (Edit Property can set units to 0).
         if (property.units === 0) return 0
-        return calculatedUnitsParam || (property.units ?? 1)
+        return calculatedUnitsParam
     }, [property, calculatedUnitsParam])
 
-    // Calculate initial buildings with unit distribution
-    const initialBuildings = useMemo(() => {
-        if (!property) return []
-
-        const totalBuildings = property.buildings || 1
-        // `??`, not `||`: a property with no units has 0, not "unknown". Read as
-        // 1, the rounding step further down gave building B1 a unit to inspect
-        // that the property does not have.
-        const totalUnits = property.units ?? 1
-        // Same for the split: with no units, a stale calculatedUnits would be
-        // divided by zero further down.
-        const unitsToInspect = totalUnits === 0 ? 0 : (calculatedUnitsParam || totalUnits)
-
-        let totalAssigned = 0;
-        const rows = []
-        for (let i = 0; i < totalBuildings; i++) {
-            let buildingTotalUnits = 0;
-            if (property.buildingDetails && property.buildingDetails[i]) {
-                buildingTotalUnits = property.buildingDetails[i].totalUnits || property.buildingDetails[i].units || 0;
-            } else {
-                const baseTotalPerBuilding = Math.floor(totalUnits / totalBuildings)
-                const remainderTotal = totalUnits % totalBuildings
-                buildingTotalUnits = baseTotalPerBuilding + (i < remainderTotal ? 1 : 0);
-            }
-
-            let unitsForInspection = 0;
-            if (unitsToInspect === totalUnits) {
-                unitsForInspection = buildingTotalUnits;
-            } else {
-                unitsForInspection = Math.round((buildingTotalUnits / totalUnits) * unitsToInspect);
-            }
-
-            rows.push({
-                buildingId: `B${i + 1}`,
-                totalUnits: buildingTotalUnits,
-                unitsForInspection: unitsForInspection,
-            })
-            totalAssigned += unitsForInspection;
-        }
-
-        // Adjust for any rounding differences to ensure total matches exactly
-        let diff = unitsToInspect - totalAssigned;
-        let index = 0;
-        while (diff !== 0 && index < 1000) { // prevent infinite loop just in case
-            if (diff > 0) {
-                rows[index % totalBuildings].unitsForInspection += 1;
-                diff -= 1;
-            } else if (diff < 0 && rows[index % totalBuildings].unitsForInspection > 0) {
-                rows[index % totalBuildings].unitsForInspection -= 1;
-                diff += 1;
-            }
-            index++;
-        }
-
-        return rows
-    }, [property, calculatedUnitsParam])
-
-    // Initialize editable inspection units from computed defaults
-    useEffect(() => {
-        if (initialBuildings.length > 0 && Object.keys(editableInspectionUnits).length === 0) {
-            const map: Record<string, number> = {}
-            initialBuildings.forEach(b => {
-                map[b.buildingId] = b.unitsForInspection
-            })
-            setEditableInspectionUnits(map)
-        }
-    }, [initialBuildings])
+    const initialBuildings = useMemo(() => property
+        ? inspectionBuildingRows(property.units ?? 0, property.buildings || 1, calculatedUnitsParam, property.buildingDetails)
+        : [], [property, calculatedUnitsParam])
 
     // Final buildings array that uses editable inspection units
     const buildings = useMemo(() => {
@@ -379,10 +309,10 @@ export default function PropertyDetailsPage() {
         if (!building) return
 
         // Clamp: min 0, max = total inspection units (user can assign all to one building)
-        const clampedValue = Math.max(0, Math.min(newValue, totalInspectionUnits))
+        const clampedValue = Math.max(0, Math.min(newValue, totalInspectionUnits, coverage === 'random' ? building.totalUnits : totalInspectionUnits))
 
         // Current editable map
-        const currentMap = { ...editableInspectionUnits }
+        const currentMap: Record<string, number> = Object.fromEntries(buildings.map(b => [b.buildingId, b.unitsForInspection]))
         const oldValue = currentMap[buildingId] ?? building.unitsForInspection
         const delta = clampedValue - oldValue
 
@@ -414,7 +344,7 @@ export default function PropertyDetailsPage() {
 
             if (remaining > 0) {
                 // Add units: no upper cap (inspection units can exceed building's default total)
-                const toAdd = remaining
+                const toAdd = coverage === 'random' ? Math.min(remaining, otherBuilding.totalUnits - otherCurrent) : remaining
                 currentMap[otherId] = otherCurrent + toAdd
                 remaining -= toAdd
             } else {
@@ -436,6 +366,17 @@ export default function PropertyDetailsPage() {
     }
 
     // Load completed units for all buildings
+    const unitsForBuilding = useCallback((b: { buildingId: string; totalUnits: number; unitsForInspection: number }, recorded: string[] = []) => {
+        const names = property?.buildingDetails?.find((d: any) => d.buildingId === b.buildingId)?.unitNames || {};
+        const renamed = Object.keys(names).filter(key => names[key] && names[key] !== key);
+        return buildingInspectionUnits(b.totalUnits, b.unitsForInspection, coverage, property?._id || id, b.buildingId, [...renamed, ...recorded]);
+    }, [coverage, property, id]);
+
+    const selectedBuildingUnits = selectedBuilding ? unitsForBuilding(selectedBuilding, [
+        ...(completedUnitsMap[selectedBuilding.buildingId] || []),
+        ...unitChecklistResults(progressRecords, propertyUnitNames(property)).filter(row => row.building === selectedBuilding.buildingId).map(row => row.unit),
+    ]) : [];
+
     const refreshCompletedUnits = useCallback(async () => {
         if (!property || buildings.length === 0) return
         const propId = property._id || id
@@ -458,7 +399,7 @@ export default function PropertyDetailsPage() {
                         .map(s => s.unitLabel);
                 } else {
                     // Fallback to local storage if API fails
-                    const unitNames = generateUnitNames(b.buildingId, b.unitsForInspection)
+                    const unitNames = unitsForBuilding(b)
                     initBuildingState(propId, b.buildingId, unitNames)
                     map[b.buildingId] = getCompletedUnits(propId, b.buildingId)
                 }
@@ -467,14 +408,14 @@ export default function PropertyDetailsPage() {
             console.error("Error fetching unit status:", error);
             // Fallback to local storage on error
             buildings.forEach(b => {
-                const unitNames = generateUnitNames(b.buildingId, b.unitsForInspection)
+                const unitNames = unitsForBuilding(b)
                 initBuildingState(propId, b.buildingId, unitNames)
                 map[b.buildingId] = getCompletedUnits(propId, b.buildingId)
             })
         }
         
         setCompletedUnitsMap(map)
-    }, [property, buildings, id])
+    }, [property, buildings, id, unitsForBuilding])
 
     useEffect(() => {
         refreshCompletedUnits()
@@ -518,7 +459,7 @@ export default function PropertyDetailsPage() {
         const displayName = getBuildingDisplayName(building.buildingId)
         localStorage.setItem(`buildingDisplayName_${propId}_${building.buildingId}`, displayName)
         router.push(
-            `/admin/inspection-category/${propId}?building=${building.buildingId}&totalUnits=${building.unitsForInspection}&coverage=${coverage}`
+            `/admin/inspection-category/${propId}?building=${building.buildingId}&totalUnits=${building.unitsForInspection}&buildingTotal=${building.totalUnits}&coverage=${coverage}`
         )
     }
 
@@ -682,11 +623,11 @@ export default function PropertyDetailsPage() {
                 normalizeToken(property?.name),
             ].filter(Boolean))
 
-            let inspectorName = user?.fullName || 'Inspector'
+            let inspectorName = reportInspectorName(user?.fullName, user?.professionalRole) || 'Inspector'
             try {
                 const me = await authAPI.getMe()
                 if (me?.success && me?.user?.fullName) {
-                    inspectorName = me.user.fullName
+                    inspectorName = reportInspectorName(me.user.fullName, me.user.professionalRole)
                 }
             } catch {
                 // Fallback to already loaded user name
@@ -1377,11 +1318,9 @@ export default function PropertyDetailsPage() {
                                 </p>
                                 <button
                                     onClick={() => {
-                                        const sample = generateRandomUnitSample(selectedBuilding.totalUnits, property._id || id);
-                                        // Mark all selected units as completed/available? 
-                                        // Actually the app just highlights them.
-                                        // For the web, we'll toast the selection.
-                                        toast.info(`Randomly selected: ${sample.selectedUnits.join(', ')}`, { position: 'top-right' });
+                                        const sample = coverage === 'random' ? selectedBuildingUnits : buildingInspectionUnits(
+                                            selectedBuilding.totalUnits, selectedBuilding.unitsForInspection, 'random', property._id || id, selectedBuilding.buildingId);
+                                        toast.info(`Randomly selected: ${sample.join(', ')}`, { position: 'top-right' });
                                     }}
                                     className="mt-3 flex items-center gap-2 text-xs font-black text-[#006795] hover:text-[#0a5670] transition-colors"
                                 >
@@ -1418,7 +1357,7 @@ export default function PropertyDetailsPage() {
                                 though neither of these depends on having any. The screen
                                 already reads unit=Outside and unit=Inside; it was the way in
                                 that was missing. */}
-                            {['Outside', 'Inside', ...generateUnitNames(selectedBuilding.buildingId, selectedBuilding.unitsForInspection)].map((unitName, idx) => {
+                            {['Outside', 'Inside', ...selectedBuildingUnits].map((unitName, idx) => {
                                 const completed = (completedUnitsMap[selectedBuilding.buildingId] || []).includes(unitName)
                                 return (
                                     <div

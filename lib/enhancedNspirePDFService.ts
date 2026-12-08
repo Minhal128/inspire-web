@@ -33,6 +33,7 @@ import {
   inspectionTypeLabel,
   placeLabel,
   unitLabel,
+  reportChecklistLines,
   unitChecklistLabel,
   reportBuilding,
   reportBuildings,
@@ -253,6 +254,9 @@ function generateEnhancedStyles(options: PDFGenerationOptions): string {
       background: #E6F0F4;
       border: 1px solid #006795;
       padding: 2px 6px;
+      print-color-adjust: exact;
+      -webkit-print-color-adjust: exact;
+      break-after: avoid;
       page-break-after: avoid;
     }
 
@@ -266,6 +270,13 @@ function generateEnhancedStyles(options: PDFGenerationOptions): string {
       font-weight: bold;
       margin: 8px 0 0 0;
       page-break-after: avoid;
+    }
+
+    .inspected-unit-names {
+      font-size: 9pt;
+      color: #555555;
+      margin: 0 0 8px;
+      overflow-wrap: anywhere;
     }
 
     .no-deficiencies {
@@ -676,15 +687,13 @@ function generateDeficiencyTable(rows: ReportRow[], options: PDFGenerationOption
 function generateBuildingSection(building: string, rows: ReportRow[], comments: GeneralCommentEntry[], checklist: { area: ScoreArea; label: string; status: string }[], options: PDFGenerationOptions): string {
   const areaBlock = (area: ScoreArea, title: string): string => {
     const found = rows.filter((row) => row.scored === area);
-    const summary = checklist.filter(row => row.area === area).map(row =>
-      '<div class="unit-title">' + (row.label ? escapeHtml(row.label) + ' — ' : '') + escapeHtml(row.status) + '</div>'
-    ).join('');
-    if (found.length === 0 && summary) return `<h3 class="section-title">${title}</h3>${summary}`;
-    if (found.length === 0) {
-      return `
-        <h3 class="section-title">${title}</h3>
-        <p class="no-deficiencies">No deficiencies found.</p>`;
-    }
+    const lines = reportChecklistLines(checklist.filter(row => row.area === area), found.map(row => row.unitLabel));
+    const summary = lines.map(line => {
+      if (line.kind === 'result') return '<div class="unit-title">' + escapeHtml(line.text) + '</div>';
+      const style = line.kind === 'clear' ? 'no-deficiencies' : 'inspected-unit-names';
+      return '<p class="' + style + '">' + escapeHtml(line.text) + '</p>';
+    }).join('');
+    if (!found.length) return `<h3 class="section-title">${title}</h3>${summary}`;
     if (area !== 'unit') {
       return `
         <h3 class="section-title">${title}</h3>
@@ -737,7 +746,7 @@ function generateEnhancedDeficiencyTable(buildings: string[], rows: ReportRow[],
   if (buildings.length === 0) {
     return `
       <div class="deficiency-details-section">
-        <p style="text-align: center; padding: 20px; font-style: italic;">No deficiencies found during this inspection.</p>
+        <p style="text-align: center; padding: 20px; font-style: italic;">No inspection results recorded.</p>
       </div>
     `;
   }
@@ -860,7 +869,7 @@ export function generateEnhancedNSPIREReportHTML(
       label: unitLabel(unitNames, reportBuilding(result.building, names), result.building, result.unit),
       status: unitChecklistLabel(result),
     })),
-  ];
+  ].filter(row => row.status);
   const buildings = reportBuildings(names, [...rows, ...generalComments, ...checklist]);
   const filedComments = generalComments.map((entry) => ({
     ...entry, building: reportBuilding(entry.building, names),

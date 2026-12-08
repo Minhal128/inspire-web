@@ -1,5 +1,6 @@
 "use client"
 
+import { reportInspectorName } from '@/lib/reportRules'
 import { useState, useEffect, useMemo, Suspense } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
 import AdminDashboardLayout from "@/components/AdminDashboardLayout"
@@ -507,7 +508,7 @@ function NSPIREInspectionSummaryContent() {
             let inspectorName = '';
             try {
                 const signedIn = JSON.parse(localStorage.getItem('user') || 'null');
-                inspectorName = signedIn?.fullName || signedIn?.name || '';
+                inspectorName = reportInspectorName(signedIn?.fullName || signedIn?.name, signedIn?.professionalRole);
             } catch (e) {
                 inspectorName = '';
             }

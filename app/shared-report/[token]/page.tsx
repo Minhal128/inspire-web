@@ -1,5 +1,6 @@
 "use client"
 
+import { reportInspectorName } from '@/lib/reportRules'
 import { useState, useEffect } from "react"
 import { useParams } from "next/navigation"
 import { Card } from "@/components/ui/card"
@@ -32,6 +33,7 @@ interface SharedReport {
     unitNumber: string
   }
   inspector: {
+    professionalRole?: string
     fullName: string
   }
   scheduledDate: string
@@ -143,7 +145,7 @@ export default function SharedReportPage() {
         ['Property:', report.property?.name || 'N/A'],
         ['Address:', `${report.property?.address || ''}, ${report.property?.city || ''}, ${report.property?.state || ''} ${report.property?.zipCode || ''}`],
         ['Unit:', report.unit?.unitNumber || 'All Units'],
-        ['Inspector:', report.inspector?.fullName || 'N/A'],
+        ['Inspector:', reportInspectorName(report.inspector?.fullName, report.inspector?.professionalRole) || 'N/A'],
         ['Inspection Date:', report.inspectionDate ? formatDate(report.inspectionDate) : formatDate(report.scheduledDate)],
         ['Compliance Score:', `${report.complianceScore || report.score || 0}%`],
         ['Overall Condition:', getConditionColor(report.complianceScore || report.score || 0).label]
@@ -499,7 +501,7 @@ export default function SharedReportPage() {
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
               <label className="block text-sm font-medium text-gray-700">Inspector</label>
-              <p className="text-sm text-gray-900">{report.inspector?.fullName || 'N/A'}</p>
+              <p className="text-sm text-gray-900">{reportInspectorName(report.inspector?.fullName, report.inspector?.professionalRole) || 'N/A'}</p>
             </div>
             <div>
               <label className="block text-sm font-medium text-gray-700">Unit Inspected</label>

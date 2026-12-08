@@ -53,7 +53,7 @@ async function apiRequest<T>(
 
 // Auth API
 export const authAPI = {
-  login: async (email: string, password: string, rememberMe: boolean, role: string) => {
+  login: async (email: string, password: string, rememberMe: boolean, role: string, professionalRole?: string) => {
     return apiRequest<{
       success: boolean;
       message: string;
@@ -63,14 +63,15 @@ export const authAPI = {
         fullName: string;
         email: string;
         role: string;
+        professionalRole?: string;
       };
     }>('/api/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ email, password, rememberMe, role }),
+      body: JSON.stringify({ email, password, rememberMe, role, professionalRole: professionalRole || undefined }),
     });
   },
 
-  signup: async (fullName: string, email: string, password: string, role: string) => {
+  signup: async (fullName: string, email: string, password: string, role: string, professionalRole?: string) => {
     return apiRequest<{
       success: boolean;
       message: string;
@@ -80,10 +81,11 @@ export const authAPI = {
         fullName: string;
         email: string;
         role: string;
+        professionalRole?: string;
       };
     }>('/api/auth/signup', {
       method: 'POST',
-      body: JSON.stringify({ fullName, email, password, role }),
+      body: JSON.stringify({ fullName, email, password, role, professionalRole: professionalRole || undefined }),
     });
   },
 
@@ -95,6 +97,7 @@ export const authAPI = {
         fullName: string;
         email: string;
         role: string;
+        professionalRole?: string;
         phone?: string;
         language?: string;
         timezone?: string;
@@ -128,7 +131,8 @@ export const authAPI = {
     password: string,
     role: string,
     captchaId: string,
-    captchaCode: string
+    captchaCode: string,
+    professionalRole?: string
   ) => {
     return apiRequest<{
       success: boolean;
@@ -139,11 +143,12 @@ export const authAPI = {
         fullName: string;
         email: string;
         role: string;
+        professionalRole?: string;
       };
       requiresVerification?: boolean;
     }>('/api/auth/signup', {
       method: 'POST',
-      body: JSON.stringify({ fullName, email, password, role, captchaId, captchaCode }),
+      body: JSON.stringify({ fullName, email, password, role, captchaId, captchaCode, professionalRole: professionalRole || undefined }),
     });
   },
 
@@ -196,7 +201,7 @@ export const authAPI = {
     });
   },
 
-  socialLogin: async (email: string, fullName: string, portal: string, provider: string) => {
+  socialLogin: async (email: string, fullName: string, portal: string, provider: string, professionalRole?: string) => {
     return apiRequest<{
       success: boolean;
       message: string;
@@ -206,10 +211,11 @@ export const authAPI = {
         fullName: string;
         email: string;
         role: string;
+        professionalRole?: string;
       };
     }>('/api/auth/social-login', {
       method: 'POST',
-      body: JSON.stringify({ email, fullName, portal, provider }),
+      body: JSON.stringify({ email, fullName, portal, provider, role: portal.toLowerCase(), professionalRole: professionalRole || undefined }),
     });
   },
 };

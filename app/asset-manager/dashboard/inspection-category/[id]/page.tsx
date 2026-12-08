@@ -1,6 +1,6 @@
 "use client"
 
-import { checklistAnswers, propertyUnitNames, savedUnitChecklist, previousUnitNames, findingFacts, findingsFromProgress, uniqueReportFindings } from "@/lib/reportRules"
+import { unitChecklistResults, checklistAnswers, propertyUnitNames, savedUnitChecklist, previousUnitNames, findingFacts, findingsFromProgress, uniqueReportFindings } from "@/lib/reportRules"
 import { isGeneralCommentFinding } from "@/lib/generalComments"
 import { IN_PROGRESS_SUMMARY_ENABLED } from "@/lib/featureFlags"
 
@@ -28,7 +28,7 @@ import {
     InsideScoringResult,
     INSIDE_POSSIBLE_SCORE
 } from "@/lib/insideScoringCalculations"
-import { getSamplingRequirements } from "@/lib/unitSamplingService"
+import { buildingInspectionUnits, inspectionBuildingRows, getSamplingRequirements } from "@/lib/unitSamplingService"
 import { toast } from "react-toastify"
 import { Search, ChevronDown, ChevronUp, ChevronRight, Plus, Filter, ArrowUpDown, MoreHorizontal, Camera, X, ChevronLeft, CheckCircle2, FileText, User, Grid, Clock, Video, Monitor, Image as ImageIcon, Laptop, Tablet, Pencil, Check } from "lucide-react";
 
@@ -151,14 +151,7 @@ export default function InspectionCategoryPage() {
         if (saved) setColumnHeaderName(saved)
     }, [id])
 
-    // Generate building unit names from totalUnits URL param (or fallback to API units)
-    const buildingUnitNames = useMemo(() => {
-        const count = urlTotalUnits
-        if (count > 0) {
-            return Array.from({ length: count }, (_, i) => `Unit ${String(i + 1).padStart(3, '0')}`)
-        }
-        return []
-    }, [urlTotalUnits])
+    const [recordedUnits, setRecordedUnits] = useState<string[]>([])
 
     // Building & Unit name editing
     const [buildingName, setBuildingName] = useState(urlBuilding);
@@ -434,6 +427,8 @@ export default function InspectionCategoryPage() {
                 if (insideRec && insideRec.responses) setInsideStatuses(checklistAnswers(insideRec.responses, INSIDE_ITEMS, 'label'));
 
                 // If a unit is active, find its progress too
+                setRecordedUnits(unitChecklistResults(res.progress || [], propertyUnitNames(loaded))
+                    .filter(row => row.building === urlBuilding).map(row => row.unit));
                 const unitRec = savedUnitChecklist(
                     res.progress || [], urlBuilding, activeInspectionUnit, propertyUnitNames(loaded)
                 );
@@ -636,7 +631,7 @@ export default function InspectionCategoryPage() {
         }
     };
 
-    const selectAll = (section: 'outside' | 'inside' | 'unit', status: ItemStatus) => {
+    const selectAll = (section: 'outside' | 'inside' | 'unit', status: 'No OD' | 'N/A') => {
         const list = section === 'outside' ? outsideItemsList : section === 'inside' ? insideItemsList : unitItemsList;
         const currentStatuses = section === 'outside' ? outsideStatuses : section === 'inside' ? insideStatuses : unitStatuses;
 
@@ -650,7 +645,6 @@ export default function InspectionCategoryPage() {
         // IMPORTANT: Only touch items that are either:
         // 1. Currently unset (null) — so we never overwrite user's existing selections
         // 2. Already set to THIS same status — so the toggle (undo) still works
-        // This prevents "Select All OD" from wiping existing No OD / N/A selections
         const itemsToToggle = list.filter(item =>
             !itemsWithFindings.has(item) &&
             (currentStatuses[item] === null || currentStatuses[item] === undefined || currentStatuses[item] === status)
@@ -1223,22 +1217,25 @@ export default function InspectionCategoryPage() {
                         </div>
                         Select All No OD
                     </Button>
-                    <Button
-                        onClick={() => selectAll(section, 'N/A')}
-                        className={`w-full text-[10px] h-10 font-bold flex items-center justify-center gap-2 uppercase rounded-lg shadow-sm transition-all ${(() => {
-                            const toggleableItems = items.filter(i => !savedODItems.has(`${section}:${i}`));
-                            return toggleableItems.length > 0 && toggleableItems.every(item => statuses[item] === 'N/A');
-                        })() ? 'bg-gray-600 hover:bg-gray-700 text-white' : 'bg-[#006795] hover:bg-[#0a5670] text-white'
-                            }`}
-                    >
-                        <div className="w-4 h-4 bg-white/20 border border-white/40 flex items-center justify-center rounded">
-                            {(() => {
+                    <div className="grid grid-cols-2 gap-2">
+                        <span className="flex h-10 items-center justify-center rounded-lg border border-[#DC2626] bg-white px-2 text-center text-[10px] font-bold uppercase text-[#DC2626]">Observe Deficiency</span>
+                        <Button
+                            onClick={() => selectAll(section, 'N/A')}
+                            className={`w-full text-[10px] h-10 font-bold flex items-center justify-center gap-2 uppercase rounded-lg shadow-sm transition-all ${(() => {
                                 const toggleableItems = items.filter(i => !savedODItems.has(`${section}:${i}`));
-                                return toggleableItems.length > 0 && toggleableItems.every(item => statuses[item] === 'N/A') ? <Check className="w-3 h-3 text-white" strokeWidth={4} /> : null;
-                            })()}
-                        </div>
-                        Select All N/A
-                    </Button>
+                                return toggleableItems.length > 0 && toggleableItems.every(item => statuses[item] === 'N/A');
+                            })() ? 'bg-gray-600 hover:bg-gray-700 text-white' : 'bg-[#006795] hover:bg-[#0a5670] text-white'
+                                }`}
+                        >
+                            <div className="w-4 h-4 bg-white/20 border border-white/40 flex items-center justify-center rounded">
+                                {(() => {
+                                    const toggleableItems = items.filter(i => !savedODItems.has(`${section}:${i}`));
+                                    return toggleableItems.length > 0 && toggleableItems.every(item => statuses[item] === 'N/A') ? <Check className="w-3 h-3 text-white" strokeWidth={4} /> : null;
+                                })()}
+                            </div>
+                            Select All N/A
+                        </Button>
+                    </div>
                 </div>
             </div>
 
@@ -1309,7 +1306,9 @@ export default function InspectionCategoryPage() {
                                     Select All No OD
                                 </Button>
                             </th>
-                            <th scope="col" className="py-2 px-2 text-xs font-bold">OD</th>
+                            <th scope="col" className="py-2 px-2">
+                                <span className="flex h-8 items-center justify-center rounded-md border border-[#DC2626] bg-white px-3 text-[10px] font-bold uppercase text-[#DC2626]">Observe Deficiency</span>
+                            </th>
                             <th className="py-2 px-2">
                                 <Button onClick={() => selectAll(section, 'N/A')} className="w-full bg-[#006795] hover:bg-[#0a5670] text-white text-[10px] h-8 font-bold flex items-center gap-1.5 px-3 uppercase">
                                     <div className="w-3 h-3 bg-white border border-cyan-800 flex items-center justify-center">
@@ -1381,29 +1380,15 @@ export default function InspectionCategoryPage() {
 
     // Build the raw unit identifiers list
     const rawUnitIds = useMemo(() => {
-        if (searchParams.has('totalUnits')) {
-            const count = parseInt(searchParams.get('totalUnits') || '0', 10);
-            if (count > 0) {
-                return Array.from({ length: count }, (_, i) => `Unit ${String(i + 1).padStart(3, '0')}`);
-            }
-            return [];
-        }
-        if (urlTotalUnits > 0) {
-            return Array.from({ length: urlTotalUnits }, (_, i) => `Unit ${String(i + 1).padStart(3, '0')}`);
-        }
-        // The building's allocation, as the property page split it. The server's
-        // sampler used to be asked here, and it drew a fresh random set on every
-        // visit, so the units changed under the inspector.
-        const detail = (property?.buildingDetails || []).find((d: any) => d.buildingId === urlBuilding)
-        const allocated = Number(detail?.unitsForInspection) || 0
-        if (allocated > 0) {
-            return Array.from({ length: allocated }, (_, i) => `Unit ${String(i + 1).padStart(3, '0')}`);
-        }
-        if (property && property.units > 0) {
-            return Array.from({ length: property.units }, (_, i) => `${i + 1}`);
-        }
-        return [];
-    }, [searchParams, urlTotalUnits, property]);
+        const rows = inspectionBuildingRows(property?.units ?? 0, property?.buildings || 1,
+            property?.calculatedUnits ?? property?.units ?? 0, property?.buildingDetails || []);
+        const row = rows.find(r => r.buildingId === urlBuilding);
+        const total = Number(searchParams.get('buildingTotal') ?? row?.totalUnits ?? 0);
+        const allocated = searchParams.has('totalUnits') ? urlTotalUnits : row?.unitsForInspection ?? 0;
+        const coverage = searchParams.get('coverage') || property?.inspectionCoverage || '100';
+        const renamed = Object.keys(unitNames).filter(key => unitNames[key] && unitNames[key] !== key);
+        return buildingInspectionUnits(total, allocated, coverage, id, urlBuilding, [...renamed, ...recordedUnits, ...completedUnits]);
+    }, [searchParams, urlTotalUnits, property, id, urlBuilding, unitNames, recordedUnits, completedUnits]);
 
     const unitProgress = useMemo(() => {
         const unitsOnly = completedUnits.filter(u => u !== 'Outside' && u !== 'Inside');

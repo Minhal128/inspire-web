@@ -92,17 +92,12 @@ function generateDeterministicSample(
   }
   
   // Use the hash as a seed for deterministic selection
-  const seed = Math.abs(hash) || Date.now();
+  const seed = Math.abs(hash);
   
   // Generate all possible unit numbers
   const allUnits = Array.from({ length: totalUnits }, (_, i) => 
     `Unit ${(i + 1).toString().padStart(3, '0')}`
   );
-  
-  // If we need to inspect all units, return all
-  if (unitsToInspect >= totalUnits) {
-    return allUnits;
-  }
   
   // Create a deterministic shuffle based on the seed
   const shuffled = [...allUnits];
@@ -111,7 +106,7 @@ function generateDeterministicSample(
   for (let i = shuffled.length - 1; i > 0; i--) {
     // Generate a deterministic "random" index
     currentSeed = (currentSeed * 9301 + 49297) % 233280;
-    const j = currentSeed % (i + 1);
+    const j = Math.floor((currentSeed / 233280) * (i + 1));
     
     // Swap elements
     [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
@@ -119,6 +114,55 @@ function generateDeterministicSample(
   
   // Return the first N units from the shuffled array
   return shuffled.slice(0, unitsToInspect);
+}
+
+export function buildingInspectionUnits(
+  totalUnits: number, allocated: number, coverage: string, propertyId: string, buildingId: string,
+  recordedUnits: string[] = [],
+): string[] {
+  const total = Math.max(0, Math.floor(totalUnits));
+  const requested = Math.max(0, Math.floor(allocated));
+  if (coverage !== 'random') {
+    return Array.from({ length: requested }, (_, i) => 'Unit ' + String(i + 1).padStart(3, '0'));
+  }
+  const count = Math.min(total, requested);
+  const seed = buildingId === 'B1' ? propertyId : propertyId + ':' + buildingId;
+  const sample = generateDeterministicSample(total, count, seed);
+  // Preserve units started under the previous sequential picker on resume.
+  const recorded = new Set<string>();
+  for (const label of recordedUnits) {
+    const match = /^(?:Unit\s+)?(\d+)$/i.exec(String(label).trim());
+    const n = match ? Number(match[1]) : 0;
+    if (n > 0 && n <= total) recorded.add('Unit ' + String(n).padStart(3, '0'));
+  }
+  const missing = [...recorded].filter(unit => !sample.includes(unit)).sort();
+  for (let i = sample.length - 1; i >= 0 && missing.length; i--) {
+    if (!recorded.has(sample[i])) sample[i] = missing.pop()!;
+  }
+  return sample.concat(missing);
+}
+
+type BuildingDetail = { buildingId?: string; totalUnits?: number; units?: number; unitsForInspection?: number };
+
+export function inspectionBuildingRows(total: number, buildingCount: number, requested: number, details: BuildingDetail[] = []) {
+  const count = Math.max(1, buildingCount);
+  const rows = Array.from({ length: count }, (_, i) => {
+    const buildingId = 'B' + (i + 1);
+    const detail = details.find(d => d.buildingId === buildingId) ?? details[i];
+    const totalUnits = Number(detail?.totalUnits ?? detail?.units ?? (Math.floor(total / count) + Number(i < total % count)));
+    return { buildingId, totalUnits, unitsForInspection: Number(detail?.unitsForInspection ?? -1) };
+  });
+  const inventory = rows.reduce((sum, row) => sum + row.totalUnits, 0);
+  const target = Math.max(0, Math.min(inventory, requested));
+  if (rows.every(r => r.unitsForInspection >= 0 && r.unitsForInspection <= r.totalUnits) &&
+      rows.reduce((sum, r) => sum + r.unitsForInspection, 0) === target) return rows;
+  const shares = rows.map(r => inventory ? r.totalUnits * target / inventory : 0);
+  rows.forEach((r, i) => { r.unitsForInspection = Math.floor(shares[i]); });
+  const remainder = target - rows.reduce((sum, r) => sum + r.unitsForInspection, 0);
+  const order = rows.map((_, i) => i).sort((a, b) =>
+    (shares[b] - rows[b].unitsForInspection) - (shares[a] - rows[a].unitsForInspection));
+  for (const i of order.slice(0, remainder)) rows[i].unitsForInspection++;
+  return rows;
 }
 
 /**

@@ -5,11 +5,14 @@ import Image from "next/image"
 import { Button } from "@/components/ui/button"
 import { toast } from "react-toastify"
 import { useRouter } from "next/navigation"
+import ProfessionalRoleField from "@/components/ProfessionalRoleField"
+import { rolesForPortal } from "@/lib/reportRules"
 import SocialLoginButtons from "@/components/SocialLoginButtons"
 import { initGoogleLogin, initFacebookLogin, initAppleLogin } from "@/lib/social-auth"
 import { authAPI } from "@/lib/api"
 
 export default function ManagementLogin() {
+  const [professionalRole, setProfessionalRole] = useState("")
   const [email, setEmail] = useState("")
   const [password, setPassword] = useState("")
   const [rememberMe, setRememberMe] = useState(false)
@@ -47,7 +50,7 @@ export default function ManagementLogin() {
     setIsLoading(true)
 
     try {
-      const response = await authAPI.login(email, password, rememberMe, 'management')
+      const response = await authAPI.login(email, password, rememberMe, 'management', professionalRole)
 
       if (response.success) {
         // Store token in localStorage
@@ -104,6 +107,10 @@ export default function ManagementLogin() {
   }
 
   const handleSocialLogin = async (provider: 'google' | 'facebook' | 'apple') => {
+    if (rolesForPortal("management").length && !rolesForPortal("management").includes(professionalRole)) {
+      toast.error("Select your professional role to continue.")
+      return
+    }
     setIsLoading(true)
 
     try {
@@ -121,7 +128,8 @@ export default function ManagementLogin() {
         result.email,
         result.fullName || result.email.split('@')[0],
         'Management',
-        provider
+        provider,
+        professionalRole
       )
 
       if (response.success) {
@@ -198,6 +206,7 @@ export default function ManagementLogin() {
           </h2>
 
           <form onSubmit={handleSubmit} className="space-y-6">
+            <ProfessionalRoleField portal={"management"} value={professionalRole} onChange={setProfessionalRole} signIn />
             {/* Email Field */}
             <div>
               <label htmlFor="email" className="block text-sm font-semibold text-gray-900 mb-2">

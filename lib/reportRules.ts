@@ -1,3 +1,25 @@
+export const professionalRoles: Readonly<Record<string, readonly string[]>> = {
+  inspector: ['Certified Inspector', 'Qualified Inspector', 'Consultant'],
+  management: ['Management (Admin)', 'Management (Supervisor)', 'Management (Site)'],
+};
+
+export function rolesForPortal(portal: string): readonly string[] {
+  const key = portal.toLowerCase();
+  return Object.prototype.hasOwnProperty.call(professionalRoles, key) ? professionalRoles[key] : [];
+}
+
+export function reportInspectorName(name?: string, professionalRole?: string): string {
+  if (!name || !professionalRole || !Object.values(professionalRoles).some(roles => roles.includes(professionalRole))) return name || '';
+  const suffix = ' (' + professionalRole.replace(/^Management \((.+)\)$/, 'Management $1') + ')';
+  return name.endsWith(suffix) ? name : name + suffix;
+}
+
+export function reportSignerName(savedName?: string, inspector?: { fullName?: string; professionalRole?: string }): string {
+  if (savedName && savedName !== inspector?.fullName) return savedName;
+  return reportInspectorName(inspector?.fullName, inspector?.professionalRole);
+}
+
+
 /**
  * What an inspection report says and how it is scored.
  *
@@ -608,11 +630,31 @@ export function areaChecklistResults(records: Loose[]): AreaChecklistResult[] {
   });
 }
 
+export const NO_DEFICIENCIES = 'No deficiencies found.';
+
 export function unitChecklistLabel(result: ChecklistCounts): string {
   const answers = [[result.od, 'OD'], [result.noOd, 'No OD'], [result.na, 'N/A']] as const;
   const selected = answers.filter(([count]) => count > 0);
-  if (result.complete && selected.length === 1) return 'All ' + selected[0][1];
+  if (result.complete && selected.length === 1) {
+    return result.noOd > 0 ? NO_DEFICIENCIES : 'All ' + selected[0][1];
+  }
   return selected.map(([count, label]) => label + ' (' + count + ')').join(', ');
+}
+
+/** Lines printed below an Outside, Inside or Unit Deficiencies heading. */
+export function reportChecklistLines(entries: { label: string; status: string }[], findingUnits: string[]) {
+  const results = entries.filter(({ label, status }) => status && !(status === NO_DEFICIENCIES &&
+    findingUnits.some(unit => !label || sameName(label, unit))));
+  if (!findingUnits.length && results.every(row => row.status === NO_DEFICIENCIES)) {
+    const labels = [...new Set(results.map(row => row.label).filter(Boolean))];
+    const lines = [{ kind: 'clear', text: NO_DEFICIENCIES }];
+    if (labels.length) lines.push({ kind: 'units', text: 'Units inspected: ' + labels.join(', ') });
+    return lines;
+  }
+  return results.map(({ label, status }) => ({
+    kind: status === NO_DEFICIENCIES ? 'clear' : 'result',
+    text: label ? label + ' — ' + status : status,
+  }));
 }
 
 /** The names a property's units were given, by building. */
@@ -708,16 +750,14 @@ export function reportBuilding(value: unknown, names: string[]): string {
   return text;
 }
 
-/**
- * Every building a report has a block for: the property's own, in their
- * order, then any other a row names. A report covers all of a property's
- * buildings, the ones with nothing found included.
- */
+/** List buildings with inspection evidence, in property order, followed by unknown buildings. */
 export function reportBuildings(names: string[] | null | undefined, rows: { building?: unknown }[]): string[] {
-  const all = [...(names || [])];
+  const inventory = names || [];
+  const inspected = new Map<string, string>();
   for (const row of rows || []) {
-    const building = reportBuilding(row?.building, names || []);
-    if (!all.some((name) => sameName(name, building))) all.push(building);
+    const name = reportBuilding(row.building, inventory);
+    if (!inspected.has(name.toLowerCase())) inspected.set(name.toLowerCase(), name);
   }
-  return all;
+  const ordered = inventory.filter(name => inspected.delete(name.toLowerCase()));
+  return [...ordered, ...inspected.values()];
 }

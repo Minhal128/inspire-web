@@ -5,18 +5,23 @@ import Image from "next/image"
 import { Button } from "@/components/ui/button"
 import { toast } from "react-toastify"
 import { useSearchParams, useRouter } from "next/navigation"
+import ProfessionalRoleField from "@/components/ProfessionalRoleField"
+import { rolesForPortal } from "@/lib/reportRules"
 import SocialLoginButtons from "@/components/SocialLoginButtons"
 import { initGoogleLogin, initFacebookLogin, initAppleLogin } from "@/lib/social-auth"
 import { authAPI } from "@/lib/api"
 
 export default function Login() {
+  const [professionalRole, setProfessionalRole] = useState("")
   const [email, setEmail] = useState("")
   const [password, setPassword] = useState("")
   const [rememberMe, setRememberMe] = useState(false)
   const [isLoading, setIsLoading] = useState(false)
   const searchParams = useSearchParams()
   const router = useRouter()
-  const role = searchParams.get('role') || 'user'
+  const [selectedPortal, setSelectedPortal] = useState('inspector')
+  const portalParam = searchParams.get('role')
+  const role = portalParam && portalParam !== 'user' ? portalParam : selectedPortal
 
   const getRoleDisplayName = () => {
     if (role === 'inspector') return 'Inspector'
@@ -29,7 +34,7 @@ export default function Login() {
     if (role === 'inspector') return 'Inspector'
     if (role === 'management') return 'Management'
     if (role === 'other') return 'Other'
-    return 'Inspector'
+    return role === 'user' ? 'Other' : 'Inspector'
   }
 
 
@@ -74,6 +79,7 @@ export default function Login() {
         email,
         password,
         rememberMe,
+        professionalRole: professionalRole || undefined,
       }
 
       // Only add role if it's a valid portal role
@@ -153,6 +159,10 @@ export default function Login() {
   }
 
   const handleSocialLogin = async (provider: 'google' | 'facebook' | 'apple') => {
+    if (rolesForPortal(role).length && !rolesForPortal(role).includes(professionalRole)) {
+      toast.error("Select your professional role to continue.")
+      return
+    }
     setIsLoading(true)
     const portal = getPortalFromRole()
 
@@ -171,7 +181,8 @@ export default function Login() {
         result.email,
         result.fullName || result.email.split('@')[0],
         portal,
-        provider
+        provider,
+        professionalRole
       )
 
       if (response.success) {
@@ -253,6 +264,13 @@ export default function Login() {
           </h2>
 
           <form onSubmit={handleSubmit} className="space-y-6">
+            {(!portalParam || portalParam === 'user') && <label className="block text-sm font-semibold text-[#006795]">Portal
+              <select value={selectedPortal} onChange={event => { setSelectedPortal(event.target.value); setProfessionalRole('') }}
+                className="mt-2 block w-full rounded-lg border px-4 py-3">
+                <option value="inspector">Inspector Portal</option><option value="management">Management</option><option value="user">Other account</option>
+              </select>
+            </label>}
+            <ProfessionalRoleField portal={role} value={professionalRole} onChange={setProfessionalRole} signIn />
             {/* Email Field */}
             <div>
               <label htmlFor="email" className="block text-sm font-semibold text-gray-900 mb-2">
